@@ -1,6 +1,7 @@
 package dev.haider.setbook
 
 import android.Manifest
+import androidx.activity.compose.BackHandler
 import android.content.pm.PackageManager
 import android.os.Build
 import android.speech.tts.TextToSpeech
@@ -28,9 +29,129 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 
-@Composable fun ColumnScope.RunningSetup(vm:Coach,b:Book,close:()->Unit,enrolled:()->Unit,openLibrary:()->Unit,openCustom:()->Unit,initialDate:LocalDate=LocalDate.now()) {
-    var track by rememberSaveable { mutableStateOf(RunTrack.EASY.name) }
-    var mode by rememberSaveable { mutableStateOf(RunMode.OVERLAY.name) }
+@Composable
+fun ColumnScope.RunningHome(
+    book: Book, today: LocalDate, setup: () -> Unit, schedule: () -> Unit,
+    custom: () -> Unit, start: (ScheduledRun) -> Unit, resume: () -> Unit
+) {
+    val program = book.running.program
+    val active = book.running.active
+    val runs = program?.schedule.orEmpty().filter { it.recipe != null }.sortedBy { it.date }
+    val due = runs.firstOrNull { it.date == today && it.status == RunStatus.UPCOMING }
+    val next = runs.firstOrNull { it.date > today && it.status == RunStatus.UPCOMING }
+    Page {
+        Gap(10)
+        Hint(today.label("EEEE, d MMMM"))
+        Heading("Running")
+        Gap(16)
+        if (active != null) {
+            Panel {
+                Title(active.dayNumber?.let { "Day $it" } ?: "Custom intervals")
+                Hint("${clock(active.activeMillis / 1000)} active · ${active.status.name.lowercase()}")
+                Gap()
+                Primary("Open session", Icons.Rounded.PlayArrow, onClick = resume)
+            }
+            Gap()
+        }
+        if (program == null) {
+            Title("30-day run & walk")
+            Hint("Choose your intensity and preview your walk, jog and run intervals.")
+            Gap()
+            Primary("Create running plan", Icons.AutoMirrored.Rounded.DirectionsRun, active == null, setup)
+        } else {
+            Title(program.preferences.track.label() + " · 30-day plan")
+            Gap()
+            when {
+                program.paused -> Hint("Plan paused")
+                active != null -> Unit
+                due != null -> Panel {
+                    Title("Day ${due.dayNumber} · ${clock(due.recipe!!.totalSeconds.toLong())}")
+                    Hint(due.recipe.breakdown())
+                    Gap()
+                    Primary("Start run", Icons.Rounded.PlayArrow) { start(due) }
+                }
+                else -> {
+                    val completed = runs.firstOrNull { it.date == today && it.status != RunStatus.UPCOMING }
+                    Hint(completed?.let { "Day ${it.dayNumber} · ${it.status.name.lowercase()}" } ?: "Recovery day")
+                    next?.let { Hint("Next run · ${it.date.label()} · ${clock(it.recipe!!.totalSeconds.toLong())}") }
+                }
+            }
+            Gap()
+            ItemRow("Running schedule", "View sessions and change your plan", "Open", schedule)
+            if (active == null) TextButton(onClick = setup) { Text("Create a new running plan") }
+        }
+        Gap()
+        Line()
+        Gap()
+        Soft("Custom intervals", enabled = active == null, onClick = custom)
+        val recent = book.running.attempts.filter { it.endedAt > 0 }.maxByOrNull { it.startedAt }
+        recent?.let {
+            Gap(18)
+            Title("Last run")
+            Hint("${it.localDate.label()} · ${clock(it.activeMillis / 1000)} active · ${it.status.name.lowercase()}")
+        }
+    }
+}
+
+private fun RunTrack.label() = name.lowercase().replace('_', ' ').replaceFirstChar(Char::uppercase)
+
+private fun RunRecipe.breakdown(): String {
+    val rounds = phases.groupBy { it.round }
+    val steps = rounds.values.first().joinToString(" · ") { "${it.movement.name.lowercase()} ${it.seconds}s" }
+    return "${rounds.size} rounds of $steps"
+}
+
+@Composable
+fun ColumnScope.RunningSetup(vm: Coach, b: Book, close: () -> Unit, enrolled: () -> Unit,
+                             openCustom: () -> Unit, initialDate: LocalDate) {
+    var track by rememberSaveable { mutableStateOf(b.running.program?.preferences?.track ?: RunTrack.EASY) }
+    var step by rememberSaveable { mutableIntStateOf(0) }
+    var draft by rememberSaveable { mutableStateOf<TrainingProfile?>(null) }
+    var limit by rememberSaveable { mutableIntStateOf(b.running.program?.preferences?.effortLimit ?: 0) }
+    var light by rememberSaveable { mutableStateOf(false) }
+    val form = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    fun back() { if (step == 0) close() else step-- }
+    BackHandler { back() }
+    Top("Running plan", ::back)
+    if (step == 0) {
+        Page {
+            Heading("Choose intensity")
+            Gap()
+            val cues = listOf("New or returning · comfortable walking", "Can jog for 10 minutes",
+                "Regular runner · 20–30 minutes", "Experienced · 40+ minutes and intervals")
+            RunTrack.entries.forEach { level ->
+                val times = durationFor(level)
+                val first = RunPlanGenerator.template(level, 1).recipe!!
+                PlanOption(level.label(), "${cues[level.ordinal]}\n${clock(times.first().toLong())}–${clock(times.last().toLong())} · ${first.breakdown()}",
+                    level == track) { track = level }
+            }
+            Gap()
+            Hint("When unsure, start with Easy. Ultra Hard is for experienced runners and does not guarantee faster weight loss.")
+            TextButton(openCustom) { Text("Try a shorter walking session") }
+        }
+        Footer { Primary("Continue") { step = 1 } }
+        return
+    }
+    if (step == 1) {
+        form.SaveableStateProvider("run-profile") {
+            Page {
+                val profile = ProfileForm(b)
+                Title("Comfortable effort")
+                Hint("Choose how long to jog and run before walking again. Shorter efforts add walking time.")
+                val options = mapOf("Full interval" to 0, "30 sec" to 30, "1 min" to 60, "2 min" to 120, "4 min" to 240)
+                Choices(options.keys.toList(), options.entries.firstOrNull { it.value == limit }?.key.orEmpty()) {
+                    limit = options.getValue(it)
+                }
+                Gap()
+                Choices(listOf("3 runs a week", "2 runs a week"), if (light) "2 runs a week" else "3 runs a week") {
+                    light = it.startsWith("2")
+                }
+                Gap()
+                Primary("Generate intervals", enabled = profile != null) { draft = profile; step = 2 }
+            }
+        }
+        return
+    }
     var start by rememberSaveable { mutableStateOf(initialDate.toString()) }
     var goal by rememberSaveable { mutableStateOf("Consistency") }
     var indoor by rememberSaveable { mutableStateOf(true) }
@@ -39,22 +160,18 @@ import java.time.LocalDate
     var reminders by rememberSaveable { mutableStateOf(false) }
     var cue by rememberSaveable { mutableStateOf(true) }
     var countdown by rememberSaveable { mutableStateOf(false) }
-    var routineA by rememberSaveable { mutableStateOf(b.routines.firstOrNull()?.title.orEmpty()) }
-    var routineB by rememberSaveable { mutableStateOf(b.routines.getOrNull(1)?.title.orEmpty()) }
-    var rest by rememberSaveable { mutableStateOf(b.week.withIndex().filter { it.value.moves.isEmpty() }.map { it.index+1 }.toSet()) }
-    var legs by rememberSaveable { mutableStateOf(b.week.withIndex().filter { (_,routine)->routine.moves.any { target->
-        val exercise=(library+b.custom).firstOrNull { it.name==target.name }
-        exercise?.muscle?.contains("leg",true)==true || target.name.contains("squat",true) || target.name.contains("deadlift",true) || target.name.contains("lunge",true)
-    } }.map { it.index+1 }.toSet()) }
-    var available by rememberSaveable { mutableStateOf(setOf(1,2,3,4,5,6,7)) }
-    var confirmCombined by remember { mutableStateOf(false) }
+    var available by rememberSaveable { mutableStateOf((1..7).toSet()) }
     var confirmReplace by remember { mutableStateOf(false) }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        reminders = it
+        if (!it) vm.message = "Enable notifications to receive running reminders."
+    }
     var showPreview by rememberSaveable { mutableStateOf(false) }
     var pickDate by remember { mutableStateOf(false) }
     val context=LocalContext.current
     var previewEngine by remember { mutableStateOf<TextToSpeech?>(null) }
     var voiceStatus by rememberSaveable { mutableStateOf("") }
-    DisposableEffect(previewEngine) {
+    DisposableEffect(Unit) {
         onDispose { previewEngine?.stop();previewEngine?.shutdown() }
     }
     fun previewVoice() {
@@ -77,73 +194,48 @@ import java.time.LocalDate
             }
         }
     }
-    fun selectedPreferences()=RunPreferences(RunMode.valueOf(mode),LocalDate.parse(start),RunTrack.valueOf(track),available,rest,legs,
-        indoor,reminders,goal,voice,vibration,cue,false,countdown,routineA,routineB)
+    val p = RunPreferences(
+        mode = if (light) RunMode.LIGHT_OVERLAY else RunMode.RUNNING_ONLY,
+        startDate = LocalDate.parse(start), track = track, daysAvailable = available,
+        indoor = indoor, reminders = reminders, goal = goal, voice = voice, vibration = vibration,
+        cues = cue, countdown = countdown, effortLimit = limit
+    )
+    val recent = remember(b.running.attempts) {
+        b.running.attempts.filter { it.endedAt > 0 }.map { it.localDate }.toSet()
+    }
+    val generated = remember(p, recent) { RunPlanGenerator.schedule(p, recent) }
+    val sessions = generated.filter { it.recipe != null }
+    val valid = sessions.size == (if (light) 9 else 13) && p.startDate >= initialDate
     fun enrollNow() {
-        val p=selectedPreferences()
-        val recent=b.running.attempts.filter { it.status in setOf(RunStatus.COMPLETED,RunStatus.PARTIAL) }.map { it.localDate }.toSet()
-        val program=RunPlanGenerator.enroll(p,recent)
-        var dates=b.dates
-        if(p.mode==RunMode.COMBINED) program.schedule.filter { it.kind==RunKind.STRENGTH }.forEach { item ->
-            val routineName=if((item.dayNumber-1)%7==1) p.routineA else p.routineB
-            val routine=b.routines.firstOrNull { it.title==routineName }
-            if(routine!=null && b.plan(item.date).moves.isEmpty()) dates=dates+(item.date to routine)
-        }
-        vm.change(b.copy(dates=dates,running=b.running.copy(program=program)))
+        val program = RunProgram(preferences = p, schedule = generated)
+        vm.change(b.copy(prefs = b.prefs.copy(profile = draft), running = b.running.copy(program = program)))
         enrolled()
     }
-    if(pickDate) DatePick(LocalDate.parse(start),{pickDate=false}) { start=it.toString() }
-    if(confirmCombined) Confirm("Schedule two strength routines?","Kivo will use two routines you already saved, on the program’s strength days. It will not change existing logged workouts. Review the schedule before enrolling.","Continue",{confirmCombined=false}) {
-        confirmCombined=false;confirmReplace=true
-    }
-    if(confirmReplace) Confirm("Schedule strength routines?","Only dates currently marked as rest will be filled with the selected routines. Existing planned lifts remain unchanged; conflicts stay as they are.","Apply and enroll",{confirmReplace=false}) {
-        enrollNow()
-        confirmReplace=false
-    }
-    val selectedTrack=RunTrack.valueOf(track)
-    val selectedMode=RunMode.valueOf(mode)
-    val p=selectedPreferences()
-    val recent=remember(b.running.attempts) { b.running.attempts.filter { it.status in setOf(RunStatus.COMPLETED,RunStatus.PARTIAL) }.map { it.localDate }.toSet() }
-    val generated=remember(p,recent) { RunPlanGenerator.schedule(p,recent) }
-    val example=RunPlanGenerator.template(selectedTrack,1).recipe!!
+    if (pickDate) DatePick(p.startDate, { pickDate = false }) { start = it.toString() }
+    if (confirmReplace) Confirm("Replace running schedule?", "Your logged runs stay in the journal.",
+        "Replace", { confirmReplace = false }, ::enrollNow)
     Page {
-        Gap(10);Top("Running plan",close)
-        Gap(8);Title("30-day run & walk");Hint("An editable interval plan with walk breaks, recovery days and optional comparison. These are product templates, not a medical assessment.")
-        Gap(12);Title("Keep my gym routine")
-        val modes=buildList { add("Keep gym routine");add("Running only");add("Run + strength");if(b.week.count { it.moves.isNotEmpty() }>=6) add("Light overlay") }
-        Choices(modes,when(selectedMode){RunMode.RUNNING_ONLY->"Running only";RunMode.COMBINED->"Run + strength";RunMode.LIGHT_OVERLAY->"Light overlay";else->"Keep gym routine"}) {
-            mode=when(it){"Running only"->RunMode.RUNNING_ONLY.name;"Run + strength"->RunMode.COMBINED.name;"Light overlay"->RunMode.LIGHT_OVERLAY.name;else->RunMode.OVERLAY.name}
-        }
-        if(selectedMode==RunMode.COMBINED) {
-            Gap(8)
-            if(b.routines.size<2) { Hint("Create two saved routines in Plan → Exercises first.");Soft("Open exercise planner",onClick=openLibrary) }
-            else {
-                Hint("Choose two saved routines. Only unplanned rest dates are eligible to receive them.")
-                RoutinePicker("Strength day A",b.routines,routineA){routineA=it}
-                RoutinePicker("Strength day B",b.routines,routineB){routineB=it}
-                if(routineA==routineB) Hint("Choose two different saved routines.")
+        Heading(track.label())
+        Hint("${sessions.size} sessions · ends ${generated.maxOf { it.date }.label()}")
+        Gap()
+        sessions.firstOrNull()?.recipe?.let { first ->
+            Panel {
+                Title("First session · ${clock(first.totalSeconds.toLong())}")
+                Hint("5 min warm-up walk")
+                Text(first.breakdown())
+                Hint("5 min cooldown walk")
             }
         }
         Gap(12);Across { Column(Modifier.weight(1f)){Title("Start date");Hint(LocalDate.parse(start).label("EEEE, d MMM yyyy"))};Soft("Change",onClick={pickDate=true}) }
-        Gap(12);Title("Choose a starting track")
-        listOf(RunTrack.EASY to "comfortable walking for about 20 min",RunTrack.MEDIUM to "can jog comfortably for about 10 min",
-            RunTrack.HARD to "regular runner, 20–30 min comfortable run",RunTrack.ULTRA_HARD to "experienced runner, 40+ min and intervals").forEach { (level,desc) ->
-            val short=RunPlanGenerator.template(level,1).recipe!!.totalSeconds
-            val long=RunPlanGenerator.template(level,22).recipe!!.totalSeconds
-            Row(Modifier.fillMaxWidth().clickable { track=level.name }.padding(vertical=8.dp),verticalAlignment=Alignment.Top) {
-                RadioButton(selected=track==level.name,onClick={track=level.name},modifier=Modifier.size(48.dp))
-                Column(Modifier.padding(top=7.dp)) { Text(level.name.lowercase().replace('_',' ').replaceFirstChar(Char::uppercase),fontWeight=FontWeight.Bold);Hint("$desc · ${clock(short.toLong())}–${clock(long.toLong())} per interval session") }
-            }
-        }
-        Hint("When unsure, choose Easy. Ultra Hard is for experienced runners and does not guarantee faster weight loss.")
-        Gap(8);Panel {Title("First session · ${clock(example.totalSeconds.toLong())}");Hint("5 min warm-up walk · ${example.phases.size/2} walk/jog rounds · 5 min cooldown")}
         Gap(8);Choices(listOf("Consistency","Endurance","Weight management"),goal){goal=it}
         Gap(8);Title("Availability");Hint("Choose the days that work for you. The preview shifts run sessions while keeping at least one non-running day between runs.")
         WeekdayChoices(available){available=it}
-        Gap(8);Title("Protect these days");WeekdayChoices(rest){rest=it}
-        Gap(8);Title("Heavy leg days");WeekdayChoices(legs){legs=it}
+        if (!valid) Hint("Choose a start date from today onward and enough available days for this schedule.")
         Gap(8);Choices(listOf("Indoor / treadmill","Outdoor"),if(indoor) "Indoor / treadmill" else "Outdoor"){indoor=it.startsWith("Indoor")}
-        Gap(8);Toggle("Local reminder",reminders){reminders=it}
+        Gap(8);Toggle("Local reminder", reminders) { enabled ->
+            if (enabled && Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            else reminders = enabled
+        }
         Toggle("Offline spoken phase cues",voice){voice=it}
         Toggle("Vibration at phase changes",vibration){vibration=it}
         Toggle("Short audio cues",cue){cue=it}
@@ -154,30 +246,19 @@ import java.time.LocalDate
         Gap(12);Soft(if(showPreview) "Hide 30-day preview" else "Preview all 30 days",onClick={showPreview=!showPreview})
         if(showPreview) {
             Gap(8);generated.forEach { item ->
-                val gym=b.plan(item.date)
-                val runText=when(item.kind){RunKind.REST->"Rest";RunKind.STRENGTH->"Strength recovery";RunKind.OPTIONAL_RECOVERY->item.note.ifBlank { "Optional recovery" };else->"${item.kind.name.lowercase().replace('_',' ').replaceFirstChar(Char::uppercase)} · ${item.recipe?.totalSeconds?.let {clock(it.toLong())} ?: ""}"}
-                ItemRow("Day ${item.dayNumber} · ${item.date.label("EEE, d MMM")}","$runText  ·  ${if(gym.moves.isEmpty())"No lifts" else gym.title}",item.status.name.lowercase().replaceFirstChar(Char::uppercase))
+                val title = "Day ${item.dayNumber} · ${item.date.label()}"
+                val detail = item.recipe?.breakdown() ?: item.note.ifBlank { "Rest" }
+                ItemRow(title, detail, item.recipe?.let { clock(it.totalSeconds.toLong()) }.orEmpty())
             }
         }
-        Gap(10);Soft("Try an adjustable shorter walking session",onClick=openCustom)
     }
     Footer {
-        Primary(if(b.running.program==null) "Enroll in 30-day plan" else "Replace running plan",Icons.AutoMirrored.Rounded.DirectionsRun) {
-            if(selectedMode==RunMode.COMBINED && (b.routines.size<2 || routineA==routineB)) voiceStatus="Choose two different saved routines first."
-            else if(selectedMode==RunMode.COMBINED) confirmCombined=true else {
-                enrollNow()
-            }
+        Primary("Save running plan", Icons.AutoMirrored.Rounded.DirectionsRun, valid && b.running.active == null) {
+            if (b.running.program == null) enrollNow() else confirmReplace = true
         }
     }
 }
 
-@Composable private fun RoutinePicker(label:String,routines:List<Routine>,selected:String,onPick:(String)->Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Soft("$label · $selected",onClick={open=true})
-        DropdownMenu(open,onDismissRequest={open=false}) { routines.forEach { r->DropdownMenuItem(text={Text(r.title)},onClick={onPick(r.title);open=false}) } }
-    }
-}
 @Composable private fun WeekdayChoices(value:Set<Int>,change:(Set<Int>)->Unit) {
     val names=listOf("M","T","W","T","F","S","S")
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
@@ -221,7 +302,7 @@ import java.time.LocalDate
         vm.change(b.copy(running=b.running.copy(program=RunPlanGenerator.changeFutureTrack(program,target))))
         changeTrack=false
     }
-    if(finishDialog) Confirm("Finish this plan?","Your running history and gym schedule stay saved. Kivo returns to its normal daily training plan.","Finish plan",{finishDialog=false}) {
+    if(finishDialog) Confirm("Finish this plan?","Your runs stay in the journal. You can start another plan at any time.","Finish plan",{finishDialog=false}) {
         vm.change(b.copy(running=b.running.copy(program=null)));finishDialog=false;close()
     }
     val runs=program.schedule.filter { it.recipe!=null && !it.optional }
@@ -254,7 +335,8 @@ import java.time.LocalDate
                 else -> item.status.name.lowercase().replaceFirstChar(Char::uppercase)
             }
             val duration=item.recipe?.totalSeconds?.let { clock(it.toLong()) } ?: ""
-            val notes=listOf(item.kind.name.lowercase().replace('_',' '),duration,item.note).filter(String::isNotBlank).joinToString(" · ")
+            val kind = if (item.kind == RunKind.STRENGTH) "recovery" else item.kind.name.lowercase().replace('_', ' ')
+            val notes=listOf(kind,duration,item.note.takeUnless { item.kind == RunKind.STRENGTH }.orEmpty()).filter(String::isNotBlank).joinToString(" · ")
             ItemRow("Day ${item.dayNumber} · ${item.date.label("EEE, d MMM")}",notes,actual) {
                 selectedId=if(selectedId==item.id) "" else item.id
             }
@@ -262,9 +344,7 @@ import java.time.LocalDate
                 Gap(4)
                 Panel {
                     Title("Day ${item.dayNumber} · ${item.date.label("EEEE, d MMMM")}")
-                    Hint("${item.kind.name.lowercase().replace('_',' ').replaceFirstChar(Char::uppercase)} · $actual${if(duration.isNotBlank()) " · $duration" else ""}")
-                    val gym=b.plan(item.date)
-                    Hint(if(gym.moves.isEmpty()) "Gym plan · no lifts scheduled" else "Gym plan · ${gym.title} · ${gym.moves.size} exercises")
+                    Hint("${kind.replaceFirstChar(Char::uppercase)} · $actual${if(duration.isNotBlank()) " · $duration" else ""}")
                     item.recipe?.let { recipe ->
                         Gap(6);Hint("Interval breakdown · times are exact")
                         if(recipe.warmupSeconds>0) ItemRow("Warm-up · walk",clock(recipe.warmupSeconds.toLong()))
@@ -274,8 +354,8 @@ import java.time.LocalDate
                         if(recipe.cooldownSeconds>0) ItemRow("Cooldown · walk",clock(recipe.cooldownSeconds.toLong()))
                         Gap(6)
                         val active=b.running.active
-                        if(active!=null && active.scheduledId==item.id) Soft("Resume this run",onClick=onResume)
-                        else if(item.status==RunStatus.UPCOMING && !program.paused) Soft("Start this run",onClick={onStart(item)})
+                        if(active!=null && active.programId==program.id && active.scheduledId==item.id) Soft("Resume this run",onClick=onResume)
+                        else if(item.status==RunStatus.UPCOMING && active==null && !program.paused && item.date==LocalDate.now()) Soft("Start this run",onClick={onStart(item)})
                     }
                     if(item.status==RunStatus.UPCOMING && item.recipe!=null) {
                         Across {
@@ -292,7 +372,7 @@ import java.time.LocalDate
         Gap(12);Panel {
             Title("Day 30 recap")
             val baseline=program.baselineAttemptId?.let { id->b.running.attempts.firstOrNull { it.id==id } }
-            val compare=b.running.attempts.firstOrNull { it.dayNumber==30 && it.repeatIndex==0 && it.status==RunStatus.COMPLETED }
+            val compare=b.running.attempts.firstOrNull { it.programId==program.id && it.dayNumber==30 && it.repeatIndex==0 && it.status==RunStatus.COMPLETED }
             if(baseline==null || compare==null) Hint("The recap appears after a completed Day 30 session. If there is no comparable baseline, it will show totals only.")
             else {
                 val first=secondsByMovement(baseline.phaseResults);val last=secondsByMovement(compare.phaseResults)
@@ -311,19 +391,26 @@ import java.time.LocalDate
     }
 }
 
-@Composable fun ColumnScope.CustomIntervals(vm:Coach,close:()->Unit,start:(RunRecipe)->Unit) {
-    var warm by rememberSaveable { mutableStateOf("300") };var walk by rememberSaveable { mutableStateOf("60") }
-    var jog by rememberSaveable { mutableStateOf("120") };var run by rememberSaveable { mutableStateOf("0") }
-    var rounds by rememberSaveable { mutableStateOf("6") };var cool by rememberSaveable { mutableStateOf("300") }
+@Composable fun ColumnScope.CustomIntervals(walkingPreset: Boolean, close: () -> Unit, start: (RunRecipe, Boolean) -> Unit) {
+    var indoor by rememberSaveable { mutableStateOf(true) }
+    var warm by rememberSaveable { mutableStateOf(if (walkingPreset) "120" else "300") }
+    var walk by rememberSaveable { mutableStateOf(if (walkingPreset) "300" else "60") }
+    var jog by rememberSaveable { mutableStateOf(if (walkingPreset) "0" else "120") }
+    var run by rememberSaveable { mutableStateOf("0") }
+    var rounds by rememberSaveable { mutableStateOf(if (walkingPreset) "1" else "6") }
+    var cool by rememberSaveable { mutableStateOf(if (walkingPreset) "120" else "300") }
     val recipe=runCatching { RunPlanGenerator.custom(warm.toInt(),walk.toInt(),jog.toInt(),run.toInt(),rounds.toInt(),cool.toInt()) }.getOrNull()
     Page { Gap(10);Top("Custom intervals",close);Hint("Enter seconds. Zero omits a phase. Custom sessions use the same player and history but never advance the 30-day plan.")
+        Choices(listOf("Indoor / treadmill", "Outdoor"), if (indoor) "Indoor / treadmill" else "Outdoor") {
+            indoor = it.startsWith("Indoor")
+        }
         Soft("Use a shorter walk-only preset",onClick={warm="120";walk="300";jog="0";run="0";rounds="1";cool="120"})
         listOf("Warm-up walk" to warm,"Walk" to walk,"Jog" to jog,"Run" to run,"Rounds" to rounds,"Cooldown walk" to cool).forEach { (label,value)->
             Field(value,label,kind=androidx.compose.ui.text.input.KeyboardType.Number){next->when(label){"Warm-up walk"->warm=next;"Walk"->walk=next;"Jog"->jog=next;"Run"->run=next;"Rounds"->rounds=next;else->cool=next}}
         }
         Gap(8);Hint(recipe?.let { "Total · ${clock(it.totalSeconds.toLong())}" } ?: "Add a valid positive walk, jog or run phase. Durations and rounds must be within range.")
     }
-    Footer { Primary("Start custom session",Icons.Rounded.PlayArrow,recipe!=null){recipe?.let(start)} }
+    Footer { Primary("Start custom session",Icons.Rounded.PlayArrow,recipe!=null){recipe?.let { start(it, indoor) }} }
 }
 
 @Composable fun ColumnScope.RunPlayer(vm:Coach,id:String,close:()->Unit,onSummary:(String)->Unit) {
@@ -367,7 +454,7 @@ import java.time.LocalDate
             Soft("Skip phase",onClick={app.runs.skip(id)})
         }
         Gap(8);Soft("Save & exit",onClick={app.runs.saveAndExit(id);close()})
-        if(attempt.distanceSource!=DistanceSource.GPS) {
+        if(!attempt.indoor && attempt.distanceSource!=DistanceSource.GPS) {
             Gap(8);Soft(if(app.runs.liveGps) "GPS distance on" else "Add outdoor GPS distance",enabled=!app.runs.liveGps,onClick={
                 val fine=ContextCompat.checkSelfPermission(context,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
                 val coarse=ContextCompat.checkSelfPermission(context,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED
@@ -454,25 +541,4 @@ import java.time.LocalDate
         app.runs.outcome(id,selected,notes,meters ?: attempt.distanceMeters,source,incline.toDoubleOrNull())
         close()
     } }
-}
-
-@Composable fun ColumnScope.RunningStartRow(program:RunProgram?,date:LocalDate,onSetup:()->Unit,onSchedule:()->Unit,onStart:(ScheduledRun)->Unit,onResume:()->Unit,activeAttempt:RunAttempt?) {
-    if(program==null) { ItemRow("Running","Add a 30-day run & walk plan","Add"){onSetup()};return }
-    val run=program.schedule.firstOrNull { it.date==date }
-    val current=program.schedule.firstOrNull { it.status in setOf(RunStatus.ACTIVE,RunStatus.PAUSED) }
-    val next=program.schedule.filter { it.recipe!=null && it.date>date && it.status==RunStatus.UPCOMING }.minByOrNull { it.date }
-    val label=when {
-        activeAttempt!=null -> "${activeAttempt.dayNumber?.let {"Day $it · "}.orEmpty()}Session in progress · ${activeAttempt.status.name.lowercase()}"
-        program.paused -> "Plan paused · review future sessions"
-        current!=null -> "Day ${current.dayNumber} · ${current.kind.name.lowercase().replace('_',' ')}"
-        run==null -> "No run scheduled"
-        run.kind==RunKind.REST -> "Recovery day${next?.let { " · next Day ${it.dayNumber} ${it.date.label("d MMM")}" }.orEmpty()}"
-        run.kind==RunKind.OPTIONAL_RECOVERY -> "Optional walk or rest"
-        else -> "Day ${run.dayNumber} · ${run.kind.name.lowercase()} · ${run.recipe?.totalSeconds?.let { clock(it.toLong()) } ?: ""}"
-    }
-    ItemRow("Running",label,when {current!=null->"Resume";run?.recipe!=null->"Start";else->"Plan"}) {
-        if(activeAttempt!=null) onResume()
-        else if(program.paused) onSchedule()
-        else if(run?.recipe!=null) onStart(run) else onSetup()
-    }
 }

@@ -50,7 +50,8 @@ data class RunPreferences(
     val hideBodyMetrics: Boolean = false,
     val countdown: Boolean = false,
     val routineA: String = "",
-    val routineB: String = ""
+    val routineB: String = "",
+    val effortLimit: Int = 0
 )
 data class RunProgram(
     val id: String = UUID.randomUUID().toString(),
@@ -137,7 +138,7 @@ object RunPlanGenerator {
         val week = (day - 1) / 7
         if (index == 1 || index == 3) return ScheduledRun("day-$day", day, date = LocalDate.MIN,
             kind = if (mode == RunMode.RUNNING_ONLY || mode == RunMode.LIGHT_OVERLAY) RunKind.REST else RunKind.STRENGTH,
-            note = "Recovery from running; keep your existing strength plan independent")
+            note = if (mode == RunMode.COMBINED) "Strength day" else "Recovery from running")
         if (index == 4) return ScheduledRun("day-$day", day, date = LocalDate.MIN, kind = RunKind.REST)
         if (index == 6) return ScheduledRun("day-$day", day, date = LocalDate.MIN, kind = RunKind.OPTIONAL_RECOVERY,
             optional = true, note = "Optional easy 10–20 minute walk or rest")
@@ -150,7 +151,8 @@ object RunPlanGenerator {
         require(p.startDate >= LocalDate.MIN.plusDays(2) && p.startDate <= LocalDate.MAX.minusDays(60)) { "Start date is outside the supported calendar range" }
         val all = (1..30).map { day ->
             val template = template(p.track, day, p.mode)
-            template.copy(date = p.startDate.plusDays((day - 1).toLong()))
+            template.copy(date = p.startDate.plusDays((day - 1).toLong()),
+                recipe = template.recipe?.withEffortLimit(p.effortLimit))
         }
         val overlay=if (p.mode != RunMode.LIGHT_OVERLAY) all else {
             val slots = (1..28).filter { day -> (day - 1) % 7 in setOf(0, 2, 5) }
@@ -226,12 +228,17 @@ object RunPlanGenerator {
     }
     fun changeFutureTrack(program:RunProgram,target:RunTrack,today:LocalDate=LocalDate.now()):RunProgram {
         val schedule=program.schedule.map { item ->
-            if(item.repeatIndex==0 && item.status==RunStatus.UPCOMING && item.date>=today && item.recipe!=null) {
+            if(item.dayNumber != 30 && item.status==RunStatus.UPCOMING && item.date>=today && item.recipe!=null) {
                 val updated=template(target,item.dayNumber,program.preferences.mode)
-                item.copy(kind=updated.kind,recipe=updated.recipe,optional=updated.optional)
+                item.copy(kind=updated.kind,recipe=updated.recipe?.withEffortLimit(program.preferences.effortLimit),optional=updated.optional)
             } else item
         }
-        return program.copy(preferences=program.preferences.copy(track=target),schedule=schedule)
+        val first = schedule.first { it.dayNumber == 1 && it.repeatIndex == 0 }
+        val adjusted = schedule.map { row ->
+            if (row.dayNumber == 30 && row.status == RunStatus.UPCOMING && row.recipe != null && first.recipe != null)
+                row.copy(recipe = first.recipe) else row
+        }
+        return program.copy(preferences=program.preferences.copy(track=target),schedule=adjusted)
     }
     fun custom(warmup: Int, walk: Int, jog: Int, run: Int, rounds: Int, cooldown: Int): RunRecipe {
         require(warmup in 0..3600 && walk in 0..3600 && jog in 0..3600 && run in 0..3600 && rounds in 1..100 && cooldown in 0..3600)

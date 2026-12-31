@@ -32,15 +32,15 @@ import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.*
 
-@Composable fun ColumnScope.Editor(vm:Coach,b:Book,day:LocalDate,close:()->Unit) {
+@Composable fun ColumnScope.Editor(vm:Coach,b:Book,day:LocalDate,close:()->Unit,fromWeek:Boolean) {
     val original=b.plan(day)
     val routineSaver=remember { androidx.compose.runtime.saveable.Saver<Routine,String>(
         save={it.json().toString()},restore={org.json.JSONObject(it).routine()}
     ) }
     var r by rememberSaveable(stateSaver=routineSaver) {
-        mutableStateOf(if(original.moves.isEmpty()) Routine("Workout",rest=b.prefs.rest) else original)
+        mutableStateOf(if (original.moves.isEmpty() && original.title == "Rest day") Routine("Workout", rest=b.prefs.rest) else original)
     }
-    var weekly by rememberSaveable { mutableStateOf(false) }
+    var weekly by rememberSaveable { mutableStateOf(fromWeek && day !in b.dates) }
     var picking by rememberSaveable { mutableIntStateOf(-2) }
     var dialog by remember { mutableStateOf("") }
     var idx by remember { mutableIntStateOf(0) }
@@ -54,6 +54,7 @@ import kotlin.math.*
     }
     val hide={dialog=""}
     when(dialog) {
+        "guide" -> library.firstOrNull { it.name == r.moves[idx].name }?.let { Demo(it, hide) }
         "rest"->NumberDialog("Rest in seconds",r.rest.toString(),0.0,900.0,close=hide){r=r.copy(rest=it.toInt())}
         "sets","reps"->{
             val t=r.moves[idx]
@@ -78,7 +79,7 @@ import kotlin.math.*
     }
     Top(day.label(),close) { TextButton({dialog="templates"}) { Text("Routines") } }
     Page {
-        Field(r.title,"Workout name"){r=r.copy(title=it.take(50))}
+        Field(r.title,"Day or workout name"){r=r.copy(title=it.take(50))}
         Gap()
         Across { Title("Exercises");Soft("Add"){picking=-1} }
         Gap()
@@ -86,6 +87,7 @@ import kotlin.math.*
         r.moves.forEachIndexed { i,t->
             Panel {
                 Across {
+                    ExerciseThumbnail(t.name) { idx = i; dialog = "guide" }
                     Text(t.name,Modifier.weight(1f).clickable {picking=i},fontWeight=FontWeight.Bold,fontSize=17.sp)
                     Action(Icons.Rounded.SwapHoriz,"Replace"){picking=i}
                     Action(Icons.Rounded.Close,"Remove"){r=r.copy(moves=r.moves.without(i))}
@@ -117,7 +119,15 @@ import kotlin.math.*
             vm.change(b.copy(routines=b.routines.filterNot {it.title==r.title}+r));vm.message="Routine saved"
         },enabled=r.moves.isNotEmpty() && r.title.isNotBlank()) {Text("Save or update named routine")}
     }
-    Footer {Primary("Save workout",enabled=r.moves.isNotEmpty() && r.title.isNotBlank()) {vm.change(b.schedule(day,r,weekly));close()} }
+    Footer {
+        val rest = r.moves.isEmpty()
+        Primary(if (rest) "Save rest day" else "Save workout", enabled = r.title.isNotBlank()) {
+            val dayPlan = if (rest && (r.title == "Workout" || (original.moves.isNotEmpty() && r.title == original.title)))
+                Routine(rest = r.rest) else r
+            vm.change(b.schedule(day, dayPlan, weekly))
+            close()
+        }
+    }
 }
 
 @Composable fun ColumnScope.Catalogue(vm:Coach,b:Book,close:()->Unit,pick:((Exercise)->Unit)?) {
@@ -189,6 +199,7 @@ import kotlin.math.*
         if(group!="Muscles")item {TextButton({group="Muscles"}){Text("$group  ×  Clear muscle filter")}}
         items(found,key={it.name}) { e->
             Row(verticalAlignment=Alignment.CenterVertically) {
+                ExerciseThumbnail(e.name) { detail = e }
                 Box(Modifier.weight(1f)) { ItemRow(e.name,"${e.muscle} · ${e.equipment}"){detail=e} }
                 val star=e.name in b.stars
                 Action(if(star) Icons.Rounded.Star else Icons.Rounded.StarBorder,"Toggle favorite") {
@@ -206,15 +217,15 @@ import kotlin.math.*
     var items by remember(query) { mutableStateOf<List<Exercise>?>(null) }
     var failed by remember(query) { mutableStateOf(false) }
     LaunchedEffect(query) {
-        try { items=findExercises(query).map {it.onlineExercise()} }
+        try { items=findExercises(query) }
         catch(e:Exception) {failed=true}
     }
     AlertDialog(onDismissRequest=close,title={Title("Online guides")},text={
         Column {
-            Hint("ExerciseDB by AscendAPI · Results aren’t saved offline")
+            Hint("Exercise Library · mohamedatef90")
             Gap()
             when {
-                failed->Hint("Could not reach ExerciseDB. You can still use the offline library.")
+                failed->Hint("Could not reach Exercise Library. You can still use the offline library.")
                 items==null->CircularProgressIndicator()
                 items!!.isEmpty()->Hint("Try a different exercise name.")
                 else->LazyColumn(Modifier.heightIn(max=360.dp)) {

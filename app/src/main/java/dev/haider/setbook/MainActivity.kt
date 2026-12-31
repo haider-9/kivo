@@ -41,6 +41,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
 
 class MainActivity:ComponentActivity() {
     private val coach get()=(application as KivoApp).coach
@@ -99,7 +100,12 @@ class MainActivity:ComponentActivity() {
             coach.message?.let { android.widget.Toast.makeText(this@MainActivity,it,android.widget.Toast.LENGTH_LONG).show();coach.message=null }
         }
     }
+    override fun onStart() {
+        super.onStart()
+        (application as KivoApp).updates.visible = true
+    }
     override fun onStop() {
+        (application as KivoApp).updates.visible = false
         if(!isChangingConfigurations && coach.book?.prefs?.locked==true) coach.unlocked=false
         super.onStop()
     }
@@ -113,21 +119,32 @@ class MainActivity:ComponentActivity() {
     var offset by rememberSaveable { mutableIntStateOf(0) }
     var sessionId by rememberSaveable { mutableLongStateOf(0) }
     var runId by rememberSaveable { mutableStateOf("") }
+    var walkingPreset by rememberSaveable { mutableStateOf(false) }
     var historyRoute by rememberSaveable {mutableStateOf(false)}
+    var fromWeek by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(vm.route) {
+        if (vm.route.isNotBlank()) fromWeek = false
         when(vm.route) {
             "history" -> { screen=""; tab=2; historyRoute=true }
             "lift" -> { screen=if(b.active!=null)"lift" else ""; tab=0 }
             "today" -> { screen=""; tab=0 }
-            "run" -> { runId=vm.routeId;screen="run-player";tab=0 }
+            "run" -> { runId=vm.routeId;screen="run-player";tab=1 }
             "running-schedule" -> { screen="running-schedule";tab=1 }
         }
         vm.routeId=""
         vm.route=""
     }
+    UpdatePrompt(vm, b, screen.isEmpty()) { screen = "settings" }
     val day=LocalDate.parse(date)
-    val close={screen=""}
-    fun edit(d:LocalDate) { date=d.toString(); screen="editor" }
+    val close = {
+        screen = if (fromWeek && screen in setOf("editor", "gym-setup", "library")) "gym-week" else ""
+        fromWeek = false
+    }
+    fun edit(d: LocalDate) {
+        fromWeek = screen == "gym-week"
+        date = d.toString()
+        screen = "editor"
+    }
     fun check(d:LocalDate) { date=d.toString(); screen="check" }
     fun details(w:Workout) { sessionId=w.started;screen="summary" }
     LifecycleResumeEffect(Unit) {
@@ -139,45 +156,46 @@ class MainActivity:ComponentActivity() {
         delay((midnight-System.currentTimeMillis()).coerceAtLeast(1000))
         today=LocalDate.now()
     }
+    fun startRun(item: ScheduledRun) {
+        val app = appContext.applicationContext as KivoApp
+        val recipe = item.recipe ?: return
+        runId = app.runs.start(appContext, recipe, item, b.running.program?.preferences?.indoor ?: true)
+        screen = "run-player"
+    }
+    fun openActiveRun() {
+        val active = b.running.active ?: return
+        runId = active.id
+        screen = "run-player"
+    }
     BackHandler(screen!="" || tab!=0) { if(screen!="") close() else tab=0 }
     when(screen) {
-        "editor"->Editor(vm,b,day,close)
+        "editor"->Editor(vm,b,day,close,fromWeek)
         "lift"->b.active?.let { Active(vm,b,it,close,::details) } ?: LaunchedEffect(Unit) { close() }
         "check"->CheckIn(vm,b,day,close)
         "settings"->Settings(vm,b,close)
         "library"->Catalogue(vm,b,close,null)
         "summary"->b.history.firstOrNull { it.started==sessionId }?.let { Summary(vm,b,it,close) } ?: LaunchedEffect(Unit) { close() }
-        "run-setup"->RunningSetup(vm,b,close,{screen=""},{screen="library"},{screen="custom-run"},LocalDate.parse(date))
-        "running-schedule"->RunningSchedule(vm,b,close,{ item->
-            val app=appContext.applicationContext as KivoApp
-            runId=app.runs.start(appContext,item.recipe!!,item,b.running.program?.preferences?.indoor ?: true,false)
-            screen="run-player"
-        },{
-            val attempt=b.running.active
-            if(attempt!=null) {
-                runId=attempt.id
-                val app=appContext.applicationContext as KivoApp
-                app.runs.resume(appContext,attempt,app.runs.gpsOptedIn)
-                screen="run-player"
-            }
-        })
-        "custom-run"->CustomIntervals(vm,close) { recipe->
-            runId=(appContext.applicationContext as KivoApp).runs.start(appContext,recipe,null,true,false);screen="run-player"
+        "gym-setup" -> GymSetup(vm, b, close)
+        "gym-week" -> Planner(vm, b, today.plusWeeks(offset.toLong()).monday(), { offset += it },
+            ::edit, { fromWeek = true; screen = "library" }, { fromWeek = true; screen = "gym-setup" }, close)
+        "run-setup" -> RunningSetup(vm, b, close, { screen = "running-schedule" }, { walkingPreset = true; screen = "custom-run" }, today)
+        "running-schedule" -> RunningSchedule(vm, b, close, ::startRun, ::openActiveRun)
+        "custom-run"->CustomIntervals(walkingPreset,close) { recipe, indoor ->
+            runId=(appContext.applicationContext as KivoApp).runs.start(appContext,recipe,indoor=indoor);screen="run-player"
         }
         "run-player"->if(runId.isNotBlank()) RunPlayer(vm,runId,close){ id->runId=id;screen="run-summary" } else LaunchedEffect(Unit) { close() }
         "run-summary"->RunSummary(vm,runId,close)
         "compare"->Compare(b,close)
         else->{
             when(tab) {
-                0->Today(vm,b,today,::edit,::check,{screen="settings"},{screen="lift"},::details,{screen="run-setup"},{screen="running-schedule"},
-                    { item-> val app=appContext.applicationContext as KivoApp;runId=app.runs.start(appContext,item.recipe!!,item,b.running.program?.preferences?.indoor ?: true,false);screen="run-player" },
-                    { val attempt=b.running.active;if(attempt!=null){runId=attempt.id;val app=appContext.applicationContext as KivoApp;app.runs.resume(appContext,attempt,app.runs.gpsOptedIn);screen="run-player"} })
-                1->Planner(vm,b,today.plusWeeks(offset.toLong()).monday(),{offset+=it},::edit,{screen="library"},
-                    {screen=if(b.running.program==null) "run-setup" else "running-schedule"},{screen="custom-run"})
+                0 -> Today(vm, b, today, ::edit, ::check, { screen = "settings" }, { screen = "lift" },
+                    ::details, { screen = "gym-week" }, { screen = "gym-setup" }, { screen = "library" })
+                1 -> RunningHome(b, today, { screen = "run-setup" }, { screen = "running-schedule" },
+                    { walkingPreset = false; screen = "custom-run" }, ::startRun, ::openActiveRun)
                 2->Journal(vm,b,today,::check,::details,{attempt->runId=attempt.id;screen=if(attempt.status in setOf(RunStatus.ACTIVE,RunStatus.PAUSED)) "run-player" else "run-summary"},{screen="compare"},historyRoute){historyRoute=false}
             }
             NavigationBar(containerColor=colors.background,windowInsets=WindowInsets(0)) {
-                listOf("Today" to Icons.Rounded.Home,"Plan" to Icons.Rounded.CalendarMonth,"Journal" to Icons.AutoMirrored.Rounded.MenuBook)
+                listOf("Gym" to Icons.Rounded.FitnessCenter,"Running" to Icons.AutoMirrored.Rounded.DirectionsRun,"Journal" to Icons.AutoMirrored.Rounded.MenuBook)
                     .forEachIndexed { i,(title,image)->
                         NavigationBarItem(selected=tab==i,onClick={tab=i},icon={Glyph(image)},label={Text(title)},
                             colors=NavigationBarItemDefaults.colors(indicatorColor=colors.primaryContainer,selectedIconColor=colors.onPrimaryContainer))
@@ -187,8 +205,8 @@ class MainActivity:ComponentActivity() {
     }
 }
 @Composable fun ColumnScope.Today(vm:Coach,b:Book,today:LocalDate,edit:(LocalDate)->Unit,check:(LocalDate)->Unit,
-                                  settings:()->Unit,start:()->Unit,details:(Workout)->Unit,setupRunning:()->Unit,
-                                  openRunningPlan:()->Unit,startRun:(ScheduledRun)->Unit,resumeRun:()->Unit) {
+                                  settings:()->Unit,start:()->Unit,details:(Workout)->Unit,week:()->Unit,
+                                  buildWeek:()->Unit,libraryScreen:()->Unit) {
     var selected by rememberSaveable(today.toString()) { mutableIntStateOf(today.dayOfWeek.value-1) }
     val day=today.monday().plusDays(selected.toLong())
     val plan=b.plan(day)
@@ -204,10 +222,17 @@ class MainActivity:ComponentActivity() {
     Page {
         Gap(10)
         Across {
-            Column { Hint(day.label("EEEE, d MMMM"));Heading(if(day==today) "Today" else day.label("EEEE")) }
+            Column { Hint(day.label("EEEE, d MMMM"));Heading("Gym") }
             Action(Icons.Rounded.Settings,"Settings",onClick=settings)
         }
-        Gap(16)
+        Across {
+            Soft("Edit week", onClick = week)
+            TextButton(onClick = libraryScreen) { Text("Exercises") }
+        }
+        if (b.prefs.gymPlan == null) {
+            ItemRow("Build a gym plan", "Pick a level and generate seven days", "Set up", buildWeek)
+        }
+        Gap(10)
         Across {
             repeat(7) { i->
                 val d=today.monday().plusDays(i.toLong())
@@ -229,7 +254,7 @@ class MainActivity:ComponentActivity() {
             Across {
                 Column(Modifier.weight(1f)) {
                     Title(plan.title)
-                    if(plan.moves.isNotEmpty()) Hint("${plan.moves.size} exercises  ·  ${plan.moves.sumOf { it.sets }} sets")
+                    if(plan.moves.isNotEmpty()) Hint("${plan.moves.size} exercises · ${plan.moves.sumOf { it.sets }} sets · ${clock(plan.rest.toLong())} rest")
                 }
                 Action(Icons.Rounded.Edit,"Edit day") {edit(day)}
             }
@@ -240,8 +265,13 @@ class MainActivity:ComponentActivity() {
                 if(groups.isNotEmpty()) {Gap(5); Text(groups.joinToString("  ·  "),color=colors.primary,fontSize=14.sp)}
                 Gap()
                 plan.moves.forEach { t->
-                    Line(); ItemRow(t.name,end="${t.sets} × ${t.reps}") {
-                        guide=(library+b.custom).find {it.name==t.name}
+                    val exercise = (library + b.custom).firstOrNull { it.name == t.name }
+                    Line()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ExerciseThumbnail(t.name) { guide = exercise }
+                        Box(Modifier.weight(1f)) {
+                            ItemRow(t.name, end = "${t.sets} × ${t.reps}") { guide = exercise }
+                        }
                     }
                 }
                 if(day>=today) Across {
@@ -250,7 +280,6 @@ class MainActivity:ComponentActivity() {
                 }
             }
         }
-        Gap();RunningStartRow(b.running.program,day,setupRunning,openRunningPlan,startRun,resumeRun,b.running.active)
         Gap()
         b.history.filter { it.day==day }.forEach { w->ItemRow(w.title,"Completed  ·  ${w.count} sets","${w.minutes()} min") {details(w)} }
         if(day<=today) ItemRow(if(day in b.entries) "Edit check-in" else "Add check-in","Weight, photos & notes") {check(day)}
@@ -262,15 +291,17 @@ class MainActivity:ComponentActivity() {
     }
 }
 @Composable fun ColumnScope.Planner(vm:Coach,b:Book,monday:LocalDate,shift:(Int)->Unit,edit:(LocalDate)->Unit,library:()->Unit,
-                                   setupRunning:()->Unit,customRun:()->Unit) {
+                                   buildWeek:()->Unit,close:()->Unit) {
     var duplicate by remember { mutableStateOf(false) }
     if(duplicate) Confirm("Copy this week?","This replaces next week’s schedule. Logged sessions stay untouched.","Copy",{duplicate=false}) {
         vm.change(b.duplicate(monday));shift(1)
     }
     Page {
         Gap(14)
-        Across { Heading("Plan"); Soft("Exercises",onClick=library) }
-        Gap(8);Across { Soft("Running plan",onClick=setupRunning);Soft("Custom intervals",onClick=customRun) }
+        Top("Gym week", close) { TextButton(library) { Text("Exercises") } }
+        Gap(8)
+        ItemRow("Generate a week", b.prefs.gymPlan?.level?.title ?: "Choose your training level", "Set up", buildWeek)
+        Hint("Tap a day to rename it, change exercises or edit its rest timer.")
         Gap()
         Across {
             Action(Icons.Rounded.ChevronLeft,"Previous week"){shift(-1)}

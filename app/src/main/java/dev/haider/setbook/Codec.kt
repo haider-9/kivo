@@ -38,7 +38,9 @@ fun Book.meta()=obj(
     "stars" to JSONArray(stars), "prefs" to with(prefs) { obj("light" to light,"lb" to pounds,"lock" to locked,
         "reminder" to reminder,"accent" to accent,"rest" to rest,
         "style" to style,"controls" to controls,"suggest" to suggest,"kcalGoal" to kcalGoal,"proteinGoal" to proteinGoal,
-        "hideBodyMetrics" to hideBodyMetrics) },
+        "hideBodyMetrics" to hideBodyMetrics,
+        "profile" to profile?.let { obj("age" to it.age, "kg" to it.kg, "height" to it.heightCm, "gender" to it.gender) },
+        "gymPlan" to gymPlan?.let { obj("level" to it.level.name, "minutes" to it.minutes, "strength" to it.strength) }) },
     "runProgram" to running.program?.json()
 )
 fun JSONObject.book():Book {
@@ -51,7 +53,13 @@ fun JSONObject.book():Book {
         getJSONArray("stars").strings().toSet(),prefs=with(getJSONObject("prefs")) {
             Prefs(getBoolean("light"),getBoolean("lb"),getBoolean("lock"),getInt("reminder"),getInt("accent"),getInt("rest"),
                 optString("style","Cookie"),optBoolean("controls",false),optBoolean("suggest",true),
-                optInt("kcalGoal",0),optInt("proteinGoal",0),optBoolean("hideBodyMetrics",false))
+                optInt("kcalGoal",0),optInt("proteinGoal",0),optBoolean("hideBodyMetrics",false),
+                optJSONObject("profile")?.let {
+                    TrainingProfile(it.getInt("age"), it.getDouble("kg"), it.getDouble("height"), it.getString("gender"))
+                },
+                optJSONObject("gymPlan")?.let {
+                    GymPlan(enumValue(it.optString("level"), GymLevel.BEGINNER), it.getInt("minutes"), it.optBoolean("strength"))
+                })
         }, running=RunData(program=optJSONObject("runProgram")?.runProgram()))
 }
 fun foodRecord(day: LocalDate, items: List<Food>) = obj("day" to day.toString(),
@@ -81,13 +89,13 @@ private fun JSONObject.scheduledRun()=ScheduledRun(getString("id"),getInt("day")
 private fun RunPreferences.json()=obj("mode" to mode.name,"start" to startDate.toString(),"track" to track.name,
     "availability" to JSONArray(daysAvailable.sorted()),"rest" to JSONArray(protectedRestDays.sorted()),"legs" to JSONArray(heavyLegDays.sorted()),
     "indoor" to indoor,"reminders" to reminders,"goal" to goal,"voice" to voice,"vibration" to vibration,"cues" to cues,"hideMetrics" to hideBodyMetrics,
-    "countdown" to countdown,"routineA" to routineA,"routineB" to routineB)
+    "countdown" to countdown,"routineA" to routineA,"routineB" to routineB,"effortLimit" to effortLimit)
 private fun JSONArray.ints()=List(length()) { getInt(it) }.toSet()
 private fun JSONObject.runPreferences()=RunPreferences(enumValue(optString("mode"),RunMode.OVERLAY),LocalDate.parse(getString("start")),
     enumValue(optString("track"),RunTrack.EASY),optJSONArray("availability")?.ints() ?: setOf(1,2,3,4,5,6,7),
     optJSONArray("rest")?.ints().orEmpty(),optJSONArray("legs")?.ints().orEmpty(),optBoolean("indoor",true),
     optBoolean("reminders"),optString("goal","Consistency"),optBoolean("voice",true),optBoolean("vibration",true),
-    optBoolean("cues",true),optBoolean("hideMetrics"),optBoolean("countdown"),optString("routineA"),optString("routineB"))
+    optBoolean("cues",true),optBoolean("hideMetrics"),optBoolean("countdown"),optString("routineA"),optString("routineB"),optInt("effortLimit"))
 internal fun RunProgram.json()=obj("id" to id,"version" to version,"preferences" to preferences.json(),
     "schedule" to schedule.arr { it.json() },"paused" to paused,"pauseDays" to pauseDays,"baseline" to baselineAttemptId)
 internal fun JSONObject.runProgram()=RunProgram(getString("id"),getInt("version"),getJSONObject("preferences").runPreferences(),

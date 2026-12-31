@@ -89,6 +89,8 @@ class Coach(app:Application) {
     private data class Write(val book:Book,val result:CompletableDeferred<Unit>?=null)
     private val db=Store(app)
     private val queue=Channel<Write>(Channel.UNLIMITED)
+    private var pendingWrites by mutableIntStateOf(0)
+    val saving get() = pendingWrites > 0
     var book by mutableStateOf<Book?>(null)
         private set
     var failure by mutableStateOf<String?>(null)
@@ -118,17 +120,19 @@ class Coach(app:Application) {
                     saved=next
                     failure=null
                 } catch(e:Exception) { failure="Could not save changes. Check free space and retry." }
-                finally { write.result?.complete(Unit) }
+                finally { pendingWrites--; write.result?.complete(Unit) }
             }
         }
     }
     fun change(s:Book) {
         book=s
+        pendingWrites++
         queue.trySend(Write(s))
     }
     suspend fun saveFromRemote(s:Book) {
         book=s
         val result=CompletableDeferred<Unit>()
+        pendingWrites++
         queue.send(Write(s,result))
         result.await()
     }

@@ -183,6 +183,8 @@ class Reminder:BroadcastReceiver() {
             }
             if(p.reminder>=0) TextButton({vm.prefs(p.copy(reminder=-1))}){Text("Disable reminder")}
         }
+        Gap(20);Title("App updates");Gap()
+        UpdatePanel(vm, b)
         Gap(20);Title("Privacy & data");Gap()
         Panel {
             Toggle("App lock",p.locked){enabled->
@@ -199,6 +201,6 @@ class Reminder:BroadcastReceiver() {
             Hint("Back up before uninstalling or switching phones. There’s no automatic cloud sync.")
         }
         Gap(20);Hint("Kivo ${BuildConfig.VERSION_NAME}  ·  Personal use")
-        Hint("Optional exercise GIFs from ExerciseDB by AscendAPI. No account or analytics.")
+        Hint("Built-in movement guides work offline. Online GIFs and photos come from Exercise Library and Free Exercise DB.")
     }
 }

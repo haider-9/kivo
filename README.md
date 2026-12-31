@@ -4,19 +4,19 @@ A private, offline-first Android workout log built with Kotlin and Jetpack Compo
 
 ## First session
 
-1. Open **Plan** and tap a day. Choose a routine or add exercises with the plus button. The starter week is editable example data. No training history or progress photos are preloaded.
-2. Tap a set or rep count to change it. Use the arrows to reorder. Saving a day edits that date unless you turn on **Repeat every …**. A date override wins over the weekly default.
-3. On **Today**, tap **Start workout**. Tap weight or reps to edit, including zero weight for bodyweight exercises. Matching unlogged rows below inherit the change. Tap a checkmark to undo a set.
-4. **Log set** starts the rest timer. Skip or extend rest as needed. The down arrow minimizes a session. Use the three dots to finish early, change exercise, or discard the draft.
+1. In **Gym → Edit week**, tap any weekday to rename it, add or remove exercises, or adjust sets, reps and rest. Weekly edits repeat by default. Turn off **Repeat every …** to change one date. Date overrides take priority.
+2. Choose **Generate a week** to preview a Monday–Sunday plan. Beginner, Easy, Moderate and Hard change the schedule, set counts and rest. The goal and session length adjust reps, rest and exercise count. Applying a new week preserves date overrides and logged workouts.
+3. In **Gym**, tap **Start workout**. Tap weight or reps to edit. **Done** logs one set and starts the rest countdown while work remains. The down arrow minimizes the session. The three dots let you change exercises, finish early or discard the draft.
+4. In **Running**, select **Create running plan**, choose an intensity, confirm your details and pick a comfortable effort length. Shorter limits shift time from jogging and running to walking. Preview the schedule before saving. Custom sessions work independently of the plan.
 5. Open **Journal** to check in, compare photos taken from the same angle, or review body and training trends. Tap the calendar to enter a previous day. **Timelapse** plays a slideshow inside the app.
-6. The gear on **Today** controls theme, weight units, daily reminder, app lock and backups. Rest times are adjustable per routine. Body measurements use centimetres.
+6. The gear on **Gym** controls theme, weight units, daily reminder, app lock and backups. Rest times are adjustable per routine. Body measurements use centimetres.
 
 ## New in 0.2.0
 
 Install this update over 0.1.0 to keep local data. Export an encrypted backup first if you have started tracking. Existing records and backups can be read without a destructive migration. Older builds do not understand food records or the new preferences.
 
 - **Suggest progression** in Settings is on by default. For an unstarted exercise with uniform sets, the app checks the latest two separate days with that lift. Both need the same load and all the target reps and sets. It offers 2.5 kg or 5 lb if the step is at most 5% of the load, or a single additional rep for lighter sets below 30 reps. Applying a suggestion is optional and only changes the current exercise.
-- **Plan → Exercises → Body map** opens a stylized front and back muscle selector. Tap a region or a named button to filter local exercises. The groups correspond to library categories.
+- **Gym → Exercises → Body map** opens a stylized front and back muscle selector. Tap a region or a named button to filter local exercises. The groups correspond to library categories.
 - **Journal → Food** tracks portions and manually entered calories, protein, carbohydrates and fat. Enter the totals for your serving. Choose targets, move between dates, reuse recent items, or tap a row to edit or delete it.
 - **Journal → Add check-in → Take photo** asks for camera access. Match the guides or adjust the opacity of the last saved photo of the same pose. Switch between front and rear cameras and select a delay. Captures use the live preview resolution, excluding overlay and controls. The gallery option does not require camera permission.
 - **Journal → Photos → Compare → Timelapse** needs at least two dates for one angle. Choose the display time per photo and export a silent 720 × 960 H.264 MP4 through Android's file picker. Keep the screen open during encoding. The resulting file is outside the app lock and backup encryption. The encoder uses one photo at a time and requires a compatible system codec.
@@ -31,7 +31,7 @@ Install this update over 0.1.0 to keep local data. Export an encrypted backup fi
 - **Export encrypted backup** includes the journal, draft and photos in a password-protected file. Save it outside app storage, verify that the export completed, and keep the passphrase safe. Android removes app data on uninstall. A new device or a differently signed build needs a backup before uninstalling.
 - **Restore from backup** replaces the local journal after authentication and file validation. The receiving device keeps its app lock, remote-control preference and notification schedule. Food entries and appearance settings travel with the backup. Back up existing data first.
 - Opting into workout controls exposes the active exercise and set details to anyone who can access your lock screen or mirrored notifications. Enable app lock to prevent external logging.
-- The included exercise library and cues work offline. Explicit online searches and demo requests send the search term or exercise name to [ExerciseDB by AscendAPI](https://oss.exercisedb.dev/docs). The free service is rate-limited and for personal, non-commercial use with attribution. Online results and GIFs are transient. Use custom exercises to save your own movements and notes.
+- Every built-in exercise has a bundled movement illustration. Opening a guide can load a matching GIF from [Exercise Library](https://github.com/mohamedatef90/exercise-library) or start and end photos from [Free Exercise DB](https://github.com/yuhonas/free-exercise-db) over GitHub or jsDelivr. Online search downloads the Exercise Library index and matches the search term locally. The personal profile stays in the private journal and encrypted backups.
 - Reminders use an approximate Android alarm. The in-session rest countdown uses an absolute deadline and gives foreground haptic feedback. There is no always-running background timer service.
 
 ## Build
@@ -43,6 +43,16 @@ Use JDK 17, Android SDK 35, Build Tools 35.0.0 and the included Gradle wrapper. 
 ```
 
 Install `app/build/outputs/apk/debug/app-debug.apk` on your own device. A release build uses R8 and resource shrinking. Supply a private signing key in Android Studio for distribution. Keep the key and passwords outside the repository. Updates must use the same application ID and signing certificate.
+
+## Update Kivo from GitHub
+
+Install a signed build containing the updater once, then open **Gym → Settings → App updates**. Turn on **Auto-update Kivo** and allow Kivo to install apps when Android asks. This setting applies only to this device. You can revoke access in Android’s **Install unknown apps** settings.
+
+- Android schedules checks roughly every 12 hours on unmetered networks when battery is sufficient. Checks may be delayed by power management. **Check for updates** works on mobile data even if automatic checks are off.
+- Kivo downloads the latest stable public release from [haider-9/kivo](https://github.com/haider-9/kivo/releases) to private storage. It checks the file size, GitHub’s SHA-256 digest when supplied, app ID, version and signing certificate. No GitHub token or journal data is sent.
+- Android 12 and later can allow unattended self-updates when Kivo is closed and no gym session or run is in progress. If Android requires confirmation, open Kivo and choose **Install now**. The previous installation stays in place if the update fails.
+
+To distribute a new version, increase both `versionCode` and `versionName` in `app/build.gradle.kts`, build and sign the APK with the same key as the installed app, and attach it to a public, stable GitHub release marked latest. For example, use tag `v0.3.1` with `versionName = "0.3.1"` and asset `Kivo-0.3.1.apk`. Pushing a source commit or tag alone does not distribute an APK.
 
 ## Implementation
 

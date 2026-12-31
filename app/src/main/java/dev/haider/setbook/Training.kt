@@ -6,7 +6,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 data class Exercise(val name:String, val muscle:String, val equipment:String, val cue:String,
-                    val level:String="Beginner", val secondary:String="")
+                    val level:String="Beginner", val secondary:String="", val onlineGif: String? = null)
 data class Target(val name:String, val sets:Int=3, val reps:Int=10)
 data class Routine(val title:String="Rest day", val moves:List<Target> = emptyList(), val rest:Int=90)
 data class Lift(val kg:Double=0.0, val reps:Int=10, val done:Boolean=false) {
@@ -32,7 +32,8 @@ data class Entry(val day:LocalDate, val kg:Double?=null, val waist:Double?=null,
 data class Prefs(val light:Boolean=false, val pounds:Boolean=false, val locked:Boolean=false,
                  val reminder:Int=-1, val accent:Int=0, val rest:Int=90,
                  val style:String="Cookie", val controls:Boolean=false, val suggest:Boolean=true,
-                 val kcalGoal:Int=0, val proteinGoal:Int=0, val hideBodyMetrics:Boolean=false) {
+                 val kcalGoal:Int=0, val proteinGoal:Int=0, val hideBodyMetrics:Boolean=false,
+                 val profile:TrainingProfile?=null, val gymPlan:GymPlan?=null) {
     val unit get()=if(pounds) "lb" else "kg"
     fun display(kg:Double)=number(kg*if(pounds) 2.20462262 else 1.0)
     fun toKg(value:Double)=value/if(pounds) 2.20462262 else 1.0

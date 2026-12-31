@@ -34,13 +34,6 @@ import kotlin.math.*
 
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import android.graphics.ImageDecoder
-import android.graphics.drawable.AnimatedImageDrawable
-import android.widget.ImageView
-import androidx.compose.ui.viewinterop.AndroidView
-import java.net.URL
-import java.net.URLEncoder
-import org.json.JSONObject
 
 @Composable fun ColumnScope.Active(vm:Coach,b:Book,w:Workout,close:()->Unit,summary:(Workout)->Unit) {
     val m=w.current
@@ -104,6 +97,10 @@ import org.json.JSONObject
                 Hint("Exercise ${w.index+1} of ${w.moves.size}")
                 TextButton({dialog="demo"}) { Glyph(Icons.Rounded.PlayCircleOutline);Text("  Guide") }
             }
+            if (m.name in exerciseMedia) {
+                ExerciseGuide(library.first { it.name == m.name }, compact = true) { dialog = "demo" }
+                Gap(8)
+            }
             val advice=remember(m,b.history,b.prefs) {b.suggestion(m)}
             if (advice != null) {
                 Panel {
@@ -115,6 +112,7 @@ import org.json.JSONObject
                     }) { Text("Use for this exercise") }
                 }
             }
+            Hint("Rest after each set · ${clock(w.rest.toLong())}")
             Rest(w.until,{vm.save(w.copy(until=it))})
             Gap()
             val p=prefs
@@ -155,7 +153,7 @@ import org.json.JSONObject
     Footer {
         val nextExercise=(1..w.moves.size).map { (it+w.index)%w.moves.size }.firstOrNull { w.moves[it].lifts.any {l->!l.done} }
         when {
-            next>=0 -> Primary("Log set ${next+1}"){mark(next)}
+            next>=0 -> Primary("Done · Set ${next+1}", Icons.Rounded.Check){mark(next)}
             nextExercise!=null -> Primary("Next exercise"){vm.save(w.copy(index=nextExercise))}
             else -> Primary("Finish workout",Icons.Rounded.Check){dialog="finish"}
         }
@@ -213,7 +211,7 @@ import org.json.JSONObject
         Gap(); Medallion(74) {Glyph(Icons.Rounded.Check,size=38)};Gap()
         Heading(w.title);Gap()
         val p=prefs
-        Hint("${w.minutes()} min  ·  ${w.count} sets  ·  ${p.display(w.volume)} ${p.unit} lifted")
+        Hint("${clock((w.end-w.started)/1000)} elapsed  ·  ${w.count} sets  ·  ${p.display(w.volume)} ${p.unit} lifted")
         Gap()
         val records=remember(w,b.history){b.records(w)}
         if(records.isNotEmpty()) {Text("New best weight · "+records.joinToString(),color=colors.primary);Gap()}
@@ -227,78 +225,17 @@ import org.json.JSONObject
     Footer {Primary("Done"){close()}}
 }
 
-private fun read(url:URL,max:Int):ByteArray {
-    require(url.protocol=="https" && (url.host=="exercisedb.dev" || url.host.endsWith(".exercisedb.dev")))
-    val c=url.openConnection() as java.net.HttpURLConnection
-    c.connectTimeout=6500;c.readTimeout=9000;c.useCaches=false;c.instanceFollowRedirects=false
-    try {
-        require(c.responseCode==200)
-        return c.inputStream.use { input->
-            val bytes=java.io.ByteArrayOutputStream()
-            val chunk=ByteArray(8192)
-            while(true) {
-                val n=input.read(chunk)
-                if(n<0) break
-                require(n+bytes.size()<=max);bytes.write(chunk,0,n)
-            }
-            bytes.toByteArray()
-        }
-    } finally {c.disconnect()}
-}
-internal suspend fun findExercises(name:String)=withContext(Dispatchers.IO) {
-    val q=URLEncoder.encode(name.trim(),"UTF-8")
-    val results=JSONObject(String(read(URL("https://oss.exercisedb.dev/api/v1/exercises/search?q=$q&limit=16"),600000))).getJSONArray("data")
-    List(results.length()){results.getJSONObject(it)}
-}
-internal fun JSONObject.onlineExercise():Exercise {
-    fun list(key:String):String {
-        val values=optJSONArray(key) ?: return ""
-        return List(values.length()){values.optString(it)}.joinToString(if(key=="instructions") "\n\n" else ", ")
-    }
-    return Exercise(getString("name"),list("targetMuscles"),list("equipments"),list("instructions"),"Online",list("secondaryMuscles"))
-}
-private suspend fun fetchDemo(name:String):Pair<String,android.graphics.drawable.Drawable> = withContext(Dispatchers.IO) {
-    val hits=findExercises(name)
-    val match=hits.firstOrNull {it.getString("name").equals(name,true)}
-        ?: hits.first { it.getString("name").contains(name,true) }
-    val source=ImageDecoder.createSource(java.nio.ByteBuffer.wrap(read(URL(match.getString("gifUrl")),6*1024*1024)))
-    match.getString("name") to ImageDecoder.decodeDrawable(source) { decoder,info,_ ->
-        require(info.size.width in 1..800 && info.size.height in 1..800)
-        decoder.setTargetSampleSize(max(1,info.size.width/360))
-    }
-}
 @Composable fun Demo(e:Exercise,close:()->Unit,add:(()->Unit)?=null) {
-    var loading by remember {mutableStateOf(false)}
-    var demo by remember {mutableStateOf<Pair<String,android.graphics.drawable.Drawable>?>(null)}
-    var error by remember {mutableStateOf(false)}
-    LaunchedEffect(loading) {
-        if(loading) {
-            try { demo=fetchDemo(e.name) } catch(ex:Exception) {error=true}
-            finally {loading=false}
-        }
-    }
     AlertDialog(onDismissRequest=close,title={Title(e.name)},text={
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Hint("${e.muscle} · ${e.equipment} · ${e.level}")
             if(e.secondary.isNotEmpty()) Hint("Also works ${e.secondary}")
-            Gap();Text(e.cue)
-            if(e.level!="Custom") {
+            if (e.level != "Custom") {
                 Gap()
-                val result=demo
-                if(result!=null) {
-                    Hint("Closest demo · ${result.first}")
-                    AndroidView(factory={ c->ImageView(c).apply {setImageDrawable(result.second)} },modifier=Modifier.fillMaxWidth().height(190.dp))
-                    LifecycleResumeEffect(result) {
-                        val d=result.second as? AnimatedImageDrawable
-                        d?.start()
-                        onPauseOrDispose {d?.stop()}
-                    }
-                } else {
-                    Soft(if(loading)"Loading…" else "Find demo online",!loading){loading=true;error=false}
-                    if(error) Hint("No demo available. Check your connection or try later.")
-                }
-                Hint("ExerciseDB by AscendAPI · Sends exercise name only")
+                ExerciseGuide(e)
             }
+            Gap()
+            Text(e.cue)
         }
     },confirmButton={TextButton(close){Text("Close")}},dismissButton={if(add!=null)TextButton(add){Text("Add exercise")}})
 }

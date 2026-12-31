@@ -9,6 +9,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.*
 
 class KivoApp : Application() {
+    internal val updates by lazy { KivoUpdates(this) }
     val coach by lazy { Coach(this) }
     val runs by lazy { RunCoordinator(this, coach) }
 }
