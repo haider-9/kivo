@@ -1,0 +1,11 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_body" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_panel" android:orientation="vertical" android:gravity="center_vertical"
+    android:paddingStart="18dp" android:paddingEnd="18dp" android:paddingTop="10dp" android:paddingBottom="10dp">
+    <TextView android:id="@+id/widget_label" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="Kivo" android:textSize="12sp" android:textColor="#E1B8FA" android:maxLines="1"/>
+    <TextView android:id="@+id/widget_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="Today" android:textSize="21sp" android:textStyle="bold" android:textColor="#FFF6FF" android:ellipsize="end" android:maxLines="1"/>
+    <TextView android:id="@+id/widget_subtitle" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="Open your workout" android:textSize="13sp" android:textColor="#E2D9EB" android:ellipsize="end" android:maxLines="2"/>
+</LinearLayout>
