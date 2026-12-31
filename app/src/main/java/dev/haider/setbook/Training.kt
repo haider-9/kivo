@@ -32,7 +32,7 @@ data class Entry(val day:LocalDate, val kg:Double?=null, val waist:Double?=null,
 data class Prefs(val light:Boolean=false, val pounds:Boolean=false, val locked:Boolean=false,
                  val reminder:Int=-1, val accent:Int=0, val rest:Int=90,
                  val style:String="Cookie", val controls:Boolean=false, val suggest:Boolean=true,
-                 val kcalGoal:Int=0, val proteinGoal:Int=0) {
+                 val kcalGoal:Int=0, val proteinGoal:Int=0, val hideBodyMetrics:Boolean=false) {
     val unit get()=if(pounds) "lb" else "kg"
     fun display(kg:Double)=number(kg*if(pounds) 2.20462262 else 1.0)
     fun toKg(value:Double)=value/if(pounds) 2.20462262 else 1.0
@@ -61,7 +61,7 @@ data class Book(
     val stars:Set<String> = emptySet(),
     val active:Workout?=null, val history:List<Workout> = emptyList(),
     val entries:Map<LocalDate,Entry> = emptyMap(), val prefs:Prefs=Prefs(),
-    val food:Map<LocalDate,List<Food>> = emptyMap()
+    val food:Map<LocalDate,List<Food>> = emptyMap(), val running:RunData = RunData()
 ) {
     fun plan(d:LocalDate)=dates[d] ?: week[d.dayOfWeek.value-1]
     fun schedule(d:LocalDate,r:Routine,repeat:Boolean)=if(repeat)

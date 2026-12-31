@@ -145,16 +145,18 @@ private fun optional(raw:String,max:Double)=raw.isBlank() || (raw.replace(',','.
         }
     },confirmButton={TextButton(hide){Text("Close")}})
     Top(day.label(),{dismiss()}) { if(day in b.entries)Action(Icons.Rounded.DeleteOutline,"Delete entry",!importing){dialog="delete"} }
-    val valid=optional(weight,2500.0) && optional(waist,500.0) && optional(chest,500.0)
+    val valid=p.hideBodyMetrics || (optional(weight,2500.0) && optional(waist,500.0) && optional(chest,500.0))
     Page {
         Gap();Heading("Check-in");Gap(18)
-        Field(weight,"Body weight (${p.unit})",kind=KeyboardType.Decimal){weight=it.take(7)}
-        Gap()
-        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            Field(waist,"Waist (cm)",Modifier.weight(1f),KeyboardType.Decimal){waist=it.take(6)}
-            Field(chest,"Chest (cm)",Modifier.weight(1f),KeyboardType.Decimal){chest=it.take(6)}
+        if(!p.hideBodyMetrics) {
+            Field(weight,"Body weight (${p.unit})",kind=KeyboardType.Decimal){weight=it.take(7)}
+            Gap()
+            Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                Field(waist,"Waist (cm)",Modifier.weight(1f),KeyboardType.Decimal){waist=it.take(6)}
+                Field(chest,"Chest (cm)",Modifier.weight(1f),KeyboardType.Decimal){chest=it.take(6)}
+            }
+            if(!valid) Text("Check your measurements. Use positive numbers or leave blank.",color=colors.error)
         }
-        if(!valid) Text("Check your measurements. Use positive numbers or leave blank.",color=colors.error)
         Gap(22)
         Across {Title("Progress photos");Glyph(Icons.Rounded.Lock,size=18)}
         Gap()
@@ -172,8 +174,10 @@ private fun optional(raw:String,max:Double)=raw.isBlank() || (raw.replace(',','.
     }
     Footer { Primary("Save check-in",enabled=valid && !importing && (pics.any {it.isNotBlank()} || listOf(weight,waist,chest,note).any {it.isNotBlank()})) {
         fun v(s:String)=s.replace(',','.').toDoubleOrNull()
-        val kg=if(weight==existing.kg?.let(p::display))existing.kg else v(weight)?.let(p::toKg)
-        vm.change(b.copy(entries=b.entries+(day to Entry(day,kg,v(waist),v(chest),note,pics.toList()))))
+        val kg=if(p.hideBodyMetrics) existing.kg else if(weight==existing.kg?.let(p::display))existing.kg else v(weight)?.let(p::toKg)
+        val waistValue=if(p.hideBodyMetrics) existing.waist else v(waist)
+        val chestValue=if(p.hideBodyMetrics) existing.chest else v(chest)
+        vm.change(b.copy(entries=b.entries+(day to Entry(day,kg,waistValue,chestValue,note,pics.toList()))))
         close()
     } }
 }

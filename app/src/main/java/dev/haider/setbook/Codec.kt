@@ -8,6 +8,7 @@ private fun obj(vararg pairs:Pair<String,Any?>)=JSONObject().apply { pairs.forEa
 private fun <T> JSONArray.read(f:(JSONObject)->T)=List(length()) { f(getJSONObject(it)) }
 private fun JSONArray.strings()=List(length()) { getString(it) }
 private fun <T> Collection<T>.arr(f:(T)->JSONObject)=JSONArray(map(f))
+private inline fun <reified E:Enum<E>> enumValue(value:String, fallback:E):E=runCatching { enumValueOf<E>(value) }.getOrDefault(fallback)
 fun Routine.json()=obj("title" to title,"rest" to rest,"moves" to moves.arr {
     obj("name" to it.name,"sets" to it.sets,"reps" to it.reps)
 })
@@ -36,7 +37,9 @@ fun Book.meta()=obj(
     "custom" to custom.arr { obj("name" to it.name,"muscle" to it.muscle,"gear" to it.equipment,"cue" to it.cue,"level" to it.level,"secondary" to it.secondary) },
     "stars" to JSONArray(stars), "prefs" to with(prefs) { obj("light" to light,"lb" to pounds,"lock" to locked,
         "reminder" to reminder,"accent" to accent,"rest" to rest,
-        "style" to style,"controls" to controls,"suggest" to suggest,"kcalGoal" to kcalGoal,"proteinGoal" to proteinGoal) }
+        "style" to style,"controls" to controls,"suggest" to suggest,"kcalGoal" to kcalGoal,"proteinGoal" to proteinGoal,
+        "hideBodyMetrics" to hideBodyMetrics) },
+    "runProgram" to running.program?.json()
 )
 fun JSONObject.book():Book {
     require(getInt("version")==1)
@@ -48,8 +51,8 @@ fun JSONObject.book():Book {
         getJSONArray("stars").strings().toSet(),prefs=with(getJSONObject("prefs")) {
             Prefs(getBoolean("light"),getBoolean("lb"),getBoolean("lock"),getInt("reminder"),getInt("accent"),getInt("rest"),
                 optString("style","Cookie"),optBoolean("controls",false),optBoolean("suggest",true),
-                optInt("kcalGoal",0),optInt("proteinGoal",0))
-        })
+                optInt("kcalGoal",0),optInt("proteinGoal",0),optBoolean("hideBodyMetrics",false))
+        }, running=RunData(program=optJSONObject("runProgram")?.runProgram()))
 }
 fun foodRecord(day: LocalDate, items: List<Food>) = obj("day" to day.toString(),
     "items" to items.arr { obj("name" to it.name, "meal" to it.meal, "kcal" to it.kcal,
@@ -58,7 +61,54 @@ fun JSONObject.foodRecord() = LocalDate.parse(getString("day")) to getJSONArray(
     Food(it.getString("name"),it.getString("meal"),it.getInt("kcal"),it.getInt("p"),it.getInt("c"),it.getInt("f"))
 }
 fun Book.snapshot()=meta().put("history",history.arr { it.json() }).put("active",active?.json())
-    .put("entries",entries.values.arr { it.json() }).put("food",food.entries.arr {foodRecord(it.key,it.value)})
+    .put("entries",entries.values.arr { it.json() }).put("food",food.entries.arr {foodRecord(it.key,it.value) })
+    .put("runAttempts",running.attempts.arr { it.json() })
 fun JSONObject.snapshot()=book().copy(active=optJSONObject("active")?.workout(), history=getJSONArray("history").read { it.workout() },
     food=optJSONArray("food")?.read { it.foodRecord() }?.toMap().orEmpty(),
-    entries=getJSONArray("entries").read { it.entry() }.associateBy { it.day })
+    entries=getJSONArray("entries").read { it.entry() }.associateBy { it.day },
+    running=RunData(program=optJSONObject("runProgram")?.runProgram() ?: book().running.program,
+        attempts=optJSONArray("runAttempts")?.read { it.runAttempt() }.orEmpty()))
+
+private fun RunPhase.json()=obj("movement" to movement.name,"seconds" to seconds,"round" to round)
+private fun JSONObject.runPhase()=RunPhase(enumValue(getString("movement"),RunMovement.WALK),getInt("seconds"),optInt("round"))
+private fun RunRecipe.json()=obj("warmup" to warmupSeconds,"cooldown" to cooldownSeconds,"phases" to phases.arr { it.json() })
+private fun JSONObject.runRecipe()=RunRecipe(optInt("warmup",300),getJSONArray("phases").read { it.runPhase() },optInt("cooldown",300))
+private fun ScheduledRun.json()=obj("id" to id,"day" to dayNumber,"repeat" to repeatIndex,"date" to date.toString(),"kind" to kind.name,
+    "recipe" to recipe?.json(),"optional" to optional,"status" to status.name,"note" to note)
+private fun JSONObject.scheduledRun()=ScheduledRun(getString("id"),getInt("day"),optInt("repeat"),LocalDate.parse(getString("date")),
+    enumValue(getString("kind"),RunKind.REST),optJSONObject("recipe")?.runRecipe(),optBoolean("optional"),
+    enumValue(optString("status"),RunStatus.UPCOMING),optString("note"))
+private fun RunPreferences.json()=obj("mode" to mode.name,"start" to startDate.toString(),"track" to track.name,
+    "availability" to JSONArray(daysAvailable.sorted()),"rest" to JSONArray(protectedRestDays.sorted()),"legs" to JSONArray(heavyLegDays.sorted()),
+    "indoor" to indoor,"reminders" to reminders,"goal" to goal,"voice" to voice,"vibration" to vibration,"cues" to cues,"hideMetrics" to hideBodyMetrics,
+    "countdown" to countdown,"routineA" to routineA,"routineB" to routineB)
+private fun JSONArray.ints()=List(length()) { getInt(it) }.toSet()
+private fun JSONObject.runPreferences()=RunPreferences(enumValue(optString("mode"),RunMode.OVERLAY),LocalDate.parse(getString("start")),
+    enumValue(optString("track"),RunTrack.EASY),optJSONArray("availability")?.ints() ?: setOf(1,2,3,4,5,6,7),
+    optJSONArray("rest")?.ints().orEmpty(),optJSONArray("legs")?.ints().orEmpty(),optBoolean("indoor",true),
+    optBoolean("reminders"),optString("goal","Consistency"),optBoolean("voice",true),optBoolean("vibration",true),
+    optBoolean("cues",true),optBoolean("hideMetrics"),optBoolean("countdown"),optString("routineA"),optString("routineB"))
+internal fun RunProgram.json()=obj("id" to id,"version" to version,"preferences" to preferences.json(),
+    "schedule" to schedule.arr { it.json() },"paused" to paused,"pauseDays" to pauseDays,"baseline" to baselineAttemptId)
+internal fun JSONObject.runProgram()=RunProgram(getString("id"),getInt("version"),getJSONObject("preferences").runPreferences(),
+    getJSONArray("schedule").read { it.scheduledRun() },optBoolean("paused"),optInt("pauseDays"),optString("baseline").takeIf(String::isNotEmpty))
+private fun PhaseResult.json()=obj("order" to order,"round" to round,"planned" to planned.name,"performed" to performed?.name,
+    "active" to activeMillis,"skipped" to skipped)
+private fun JSONObject.phaseResult()=PhaseResult(getInt("order"),getInt("round"),enumValue(getString("planned"),RunMovement.WALK),
+    optString("performed").takeIf(String::isNotEmpty)?.let { enumValue(it,RunMovement.WALK) },getLong("active"),optBoolean("skipped"))
+internal fun RunAttempt.json()=obj("id" to id,"scheduled" to scheduledId,"program" to programId,"day" to dayNumber,"repeat" to repeatIndex,
+    "recipe" to recipe.json(),"started" to startedAt,"date" to localDate.toString(),"ended" to endedAt,"active" to activeMillis,
+    "paused" to pausedMillis,"status" to status.name,"phase" to phaseIndex,"phaseElapsed" to phaseElapsedMillis,
+    "override" to phaseMovementOverride?.name,
+    "results" to phaseResults.arr { it.json() },"distance" to distanceMeters,"distanceSource" to distanceSource?.name,"incline" to inclinePercent,
+    "feeling" to feeling?.name,"notes" to notes,"indoor" to indoor,"pausedAt" to pausedAtElapsed,"checkpoint" to lastCheckpointAt)
+internal fun JSONObject.runAttempt()=RunAttempt(getString("id"),optString("scheduled").takeIf(String::isNotEmpty),
+    optString("program").takeIf(String::isNotEmpty),if(isNull("day")) null else getInt("day"),optInt("repeat"),getJSONObject("recipe").runRecipe(),getLong("started"),
+    LocalDate.parse(getString("date")),optLong("ended"),optLong("active"),optLong("paused"),
+    enumValue(optString("status"),RunStatus.PARTIAL),optInt("phase"),optLong("phaseElapsed"),
+    optString("override").takeIf(String::isNotEmpty)?.let { enumValue(it,RunMovement.WALK) },
+    optJSONArray("results")?.read { it.phaseResult() }.orEmpty(),if(isNull("distance")) null else getInt("distance"),
+    optString("distanceSource").takeIf(String::isNotEmpty)?.let { enumValue(it,DistanceSource.MANUAL) },
+    if(isNull("incline")) null else optDouble("incline"),
+    optString("feeling").takeIf(String::isNotEmpty)?.let { enumValue(it,RunFeeling.RIGHT) },optString("notes"),optBoolean("indoor",true),
+    if(isNull("pausedAt")) null else optLong("pausedAt"),optLong("checkpoint"))

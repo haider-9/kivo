@@ -40,11 +40,11 @@ import android.os.CancellationSignal
 import java.util.Calendar
 import android.content.pm.PackageManager
 import android.net.Uri
-import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.material3.AlertDialog
 
 @Suppress("DEPRECATION")
-fun authenticate(activity:ComponentActivity,success:()->Unit) {
+fun authenticate(activity:Activity,success:()->Unit) {
     if(!activity.getSystemService(KeyguardManager::class.java).isDeviceSecure) {
         android.widget.Toast.makeText(activity,"Set up a device PIN or biometrics first.",android.widget.Toast.LENGTH_LONG).show()
         return
@@ -88,7 +88,8 @@ class Reminder:BroadcastReceiver() {
     Across {Text(label,Modifier.weight(1f),fontWeight=FontWeight.Medium);Switch(value,onChange)}
 }
 @Composable fun ColumnScope.Settings(vm:Coach,b:Book,close:()->Unit) {
-    val c=LocalContext.current as ComponentActivity
+    val c=LocalContext.current
+    val activity=LocalActivity.current
     val p=b.prefs
     var reset by remember {mutableStateOf(false)}
     var password by remember {mutableStateOf("")}
@@ -185,7 +186,11 @@ class Reminder:BroadcastReceiver() {
         Gap(20);Title("Privacy & data");Gap()
         Panel {
             Toggle("App lock",p.locked){enabled->
-                authenticate(c) { vm.unlocked=true;vm.prefs(p.copy(locked=enabled)) }
+                if (activity == null) {
+                    vm.message = "Reopen Settings to change the app lock."
+                } else {
+                    authenticate(activity) { vm.unlocked=true;vm.prefs(p.copy(locked=enabled)) }
+                }
             }
             Hint("Use biometrics or your phone’s screen lock. Your journal is stored in private app storage.")
             Gap();Line()
@@ -193,7 +198,7 @@ class Reminder:BroadcastReceiver() {
             ItemRow("Restore from backup"){restore.launch(arrayOf("*/*"))}
             Hint("Back up before uninstalling or switching phones. There’s no automatic cloud sync.")
         }
-        Gap(20);Hint("Kivo 0.2.1  ·  Personal use")
+        Gap(20);Hint("Kivo ${BuildConfig.VERSION_NAME}  ·  Personal use")
         Hint("Optional exercise GIFs from ExerciseDB by AscendAPI. No account or analytics.")
     }
 }

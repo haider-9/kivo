@@ -20,6 +20,8 @@ class Store(context:Context):SQLiteOpenHelper(context,"setbook.db",null,1) {
         val workouts=mutableListOf<Workout>()
         val checks=mutableListOf<Entry>()
         val foods=mutableMapOf<java.time.LocalDate,List<Food>>()
+        var runProgram:RunProgram?=null
+        val runAttempts=mutableListOf<RunAttempt>()
         var draft:Workout?=null
         readableDatabase.rawQuery("SELECT id,payload FROM journal",null).use { c->
             while(c.moveToNext()) {
@@ -30,10 +32,13 @@ class Store(context:Context):SQLiteOpenHelper(context,"setbook.db",null,1) {
                     'w'->workouts.add(data.workout())
                     'e'->checks.add(data.entry())
                     'f'->foods += data.foodRecord()
+                    'q'->runProgram=data.runProgram()
+                    'c'->runAttempts.add(data.runAttempt())
                 }
             }
         }
-        return state.copy(food=foods,active=draft,history=workouts.sortedByDescending { it.end },entries=checks.associateBy { it.day })
+        return state.copy(food=foods,active=draft,history=workouts.sortedByDescending { it.end },entries=checks.associateBy { it.day },
+            running=RunData(runProgram ?: state.running.program,runAttempts))
     }
     // Persist only changed records. A set log writes the draft, never the photo library or past sessions.
     fun write(old:Book?,s:Book) {
@@ -46,7 +51,7 @@ class Store(context:Context):SQLiteOpenHelper(context,"setbook.db",null,1) {
             }
             if(old==null) db.delete("journal",null,null)
             if(old==null || s.week!==old.week || s.routines!==old.routines || s.dates!==old.dates ||
-                s.stars!==old.stars || s.custom!==old.custom || s.prefs!=old.prefs) put("meta",s.meta())
+                s.stars!==old.stars || s.custom!==old.custom || s.prefs!=old.prefs || s.running.program!=old.running.program) put("meta",s.meta())
             if(old?.active!==s.active) put("active",s.active?.json())
             if(old?.history!==s.history) {
                 val before=old?.history.orEmpty().associateBy { it.started }
@@ -64,6 +69,13 @@ class Store(context:Context):SQLiteOpenHelper(context,"setbook.db",null,1) {
                     if (old?.food?.get(day) != items) put("f$day", foodRecord(day, items))
                 }
             }
+            if(old?.running?.program!=s.running.program) put("qprogram",s.running.program?.json())
+            if(old?.running?.attempts!==s.running.attempts) {
+                val before=old?.running?.attempts.orEmpty().associateBy { it.id }
+                val after=s.running.attempts.associateBy { it.id }
+                (before.keys-after.keys).forEach { put("c$it",null) }
+                after.forEach { (id,attempt)->if(before[id]!=attempt) put("c$id",attempt.json()) }
+            }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
@@ -73,6 +85,7 @@ class Coach(app:Application) {
     val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     val loaded=CompletableDeferred<Unit>()
     var route by mutableStateOf("")
+    var routeId by mutableStateOf("")
     private data class Write(val book:Book,val result:CompletableDeferred<Unit>?=null)
     private val db=Store(app)
     private val queue=Channel<Write>(Channel.UNLIMITED)
@@ -97,6 +110,7 @@ class Coach(app:Application) {
                         if(saved.entries!==next.entries) (saved.photos()-next.photos()).forEach { File(app.pictures(),it).delete() }
                     }
                     if(saved.prefs.reminder!=next.prefs.reminder) Reminder.schedule(app,next.prefs.reminder)
+                    if(saved.running.program!=next.running.program) RunPlanReminder.schedule(app,next.running.program)
                     if(saved.active!=next.active || saved.prefs!=next.prefs || saved.dates!==next.dates ||
                        saved.week!==next.week || saved.history!==next.history) {
                         withContext(Dispatchers.IO) { Controls.sync(app,next) }

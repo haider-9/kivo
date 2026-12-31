@@ -47,12 +47,13 @@ class MainActivity:ComponentActivity() {
     override fun onNewIntent(intent:android.content.Intent) {
         super.onNewIntent(intent)
         coach.route=intent.getStringExtra("open").orEmpty()
+        coach.routeId=intent.getStringExtra(RunService.ID).orEmpty()
     }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
-        if(savedInstanceState==null) coach.route=intent.getStringExtra("open").orEmpty()
+        if(savedInstanceState==null) { coach.route=intent.getStringExtra("open").orEmpty();coach.routeId=intent.getStringExtra(RunService.ID).orEmpty() }
         renderJournal()
     }
     private fun renderJournal() = setContent {
@@ -104,19 +105,24 @@ class MainActivity:ComponentActivity() {
     }
 }
 @Composable fun ColumnScope.Kivo(vm:Coach,b:Book) {
+    val appContext=LocalContext.current
     var screen by rememberSaveable { mutableStateOf("") }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var date by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
     var today by remember { mutableStateOf(LocalDate.now()) }
     var offset by rememberSaveable { mutableIntStateOf(0) }
     var sessionId by rememberSaveable { mutableLongStateOf(0) }
+    var runId by rememberSaveable { mutableStateOf("") }
     var historyRoute by rememberSaveable {mutableStateOf(false)}
     LaunchedEffect(vm.route) {
         when(vm.route) {
             "history" -> { screen=""; tab=2; historyRoute=true }
             "lift" -> { screen=if(b.active!=null)"lift" else ""; tab=0 }
             "today" -> { screen=""; tab=0 }
+            "run" -> { runId=vm.routeId;screen="run-player";tab=0 }
+            "running-schedule" -> { screen="running-schedule";tab=1 }
         }
+        vm.routeId=""
         vm.route=""
     }
     val day=LocalDate.parse(date)
@@ -141,12 +147,34 @@ class MainActivity:ComponentActivity() {
         "settings"->Settings(vm,b,close)
         "library"->Catalogue(vm,b,close,null)
         "summary"->b.history.firstOrNull { it.started==sessionId }?.let { Summary(vm,b,it,close) } ?: LaunchedEffect(Unit) { close() }
+        "run-setup"->RunningSetup(vm,b,close,{screen=""},{screen="library"},{screen="custom-run"},LocalDate.parse(date))
+        "running-schedule"->RunningSchedule(vm,b,close,{ item->
+            val app=appContext.applicationContext as KivoApp
+            runId=app.runs.start(appContext,item.recipe!!,item,b.running.program?.preferences?.indoor ?: true,false)
+            screen="run-player"
+        },{
+            val attempt=b.running.active
+            if(attempt!=null) {
+                runId=attempt.id
+                val app=appContext.applicationContext as KivoApp
+                app.runs.resume(appContext,attempt,app.runs.gpsOptedIn)
+                screen="run-player"
+            }
+        })
+        "custom-run"->CustomIntervals(vm,close) { recipe->
+            runId=(appContext.applicationContext as KivoApp).runs.start(appContext,recipe,null,true,false);screen="run-player"
+        }
+        "run-player"->if(runId.isNotBlank()) RunPlayer(vm,runId,close){ id->runId=id;screen="run-summary" } else LaunchedEffect(Unit) { close() }
+        "run-summary"->RunSummary(vm,runId,close)
         "compare"->Compare(b,close)
         else->{
             when(tab) {
-                0->Today(vm,b,today,::edit,::check,{screen="settings"},{screen="lift"},::details)
-                1->Planner(vm,b,today.plusWeeks(offset.toLong()).monday(),{offset+=it},::edit,{screen="library"})
-                2->Journal(vm,b,today,::check,::details,{screen="compare"},historyRoute){historyRoute=false}
+                0->Today(vm,b,today,::edit,::check,{screen="settings"},{screen="lift"},::details,{screen="run-setup"},{screen="running-schedule"},
+                    { item-> val app=appContext.applicationContext as KivoApp;runId=app.runs.start(appContext,item.recipe!!,item,b.running.program?.preferences?.indoor ?: true,false);screen="run-player" },
+                    { val attempt=b.running.active;if(attempt!=null){runId=attempt.id;val app=appContext.applicationContext as KivoApp;app.runs.resume(appContext,attempt,app.runs.gpsOptedIn);screen="run-player"} })
+                1->Planner(vm,b,today.plusWeeks(offset.toLong()).monday(),{offset+=it},::edit,{screen="library"},
+                    {screen=if(b.running.program==null) "run-setup" else "running-schedule"},{screen="custom-run"})
+                2->Journal(vm,b,today,::check,::details,{attempt->runId=attempt.id;screen=if(attempt.status in setOf(RunStatus.ACTIVE,RunStatus.PAUSED)) "run-player" else "run-summary"},{screen="compare"},historyRoute){historyRoute=false}
             }
             NavigationBar(containerColor=colors.background,windowInsets=WindowInsets(0)) {
                 listOf("Today" to Icons.Rounded.Home,"Plan" to Icons.Rounded.CalendarMonth,"Journal" to Icons.AutoMirrored.Rounded.MenuBook)
@@ -159,7 +187,8 @@ class MainActivity:ComponentActivity() {
     }
 }
 @Composable fun ColumnScope.Today(vm:Coach,b:Book,today:LocalDate,edit:(LocalDate)->Unit,check:(LocalDate)->Unit,
-                                  settings:()->Unit,start:()->Unit,details:(Workout)->Unit) {
+                                  settings:()->Unit,start:()->Unit,details:(Workout)->Unit,setupRunning:()->Unit,
+                                  openRunningPlan:()->Unit,startRun:(ScheduledRun)->Unit,resumeRun:()->Unit) {
     var selected by rememberSaveable(today.toString()) { mutableIntStateOf(today.dayOfWeek.value-1) }
     val day=today.monday().plusDays(selected.toLong())
     val plan=b.plan(day)
@@ -221,6 +250,7 @@ class MainActivity:ComponentActivity() {
                 }
             }
         }
+        Gap();RunningStartRow(b.running.program,day,setupRunning,openRunningPlan,startRun,resumeRun,b.running.active)
         Gap()
         b.history.filter { it.day==day }.forEach { w->ItemRow(w.title,"Completed  ·  ${w.count} sets","${w.minutes()} min") {details(w)} }
         if(day<=today) ItemRow(if(day in b.entries) "Edit check-in" else "Add check-in","Weight, photos & notes") {check(day)}
@@ -231,7 +261,8 @@ class MainActivity:ComponentActivity() {
         }
     }
 }
-@Composable fun ColumnScope.Planner(vm:Coach,b:Book,monday:LocalDate,shift:(Int)->Unit,edit:(LocalDate)->Unit,library:()->Unit) {
+@Composable fun ColumnScope.Planner(vm:Coach,b:Book,monday:LocalDate,shift:(Int)->Unit,edit:(LocalDate)->Unit,library:()->Unit,
+                                   setupRunning:()->Unit,customRun:()->Unit) {
     var duplicate by remember { mutableStateOf(false) }
     if(duplicate) Confirm("Copy this week?","This replaces next week’s schedule. Logged sessions stay untouched.","Copy",{duplicate=false}) {
         vm.change(b.duplicate(monday));shift(1)
@@ -239,6 +270,7 @@ class MainActivity:ComponentActivity() {
     Page {
         Gap(14)
         Across { Heading("Plan"); Soft("Exercises",onClick=library) }
+        Gap(8);Across { Soft("Running plan",onClick=setupRunning);Soft("Custom intervals",onClick=customRun) }
         Gap()
         Across {
             Action(Icons.Rounded.ChevronLeft,"Previous week"){shift(-1)}

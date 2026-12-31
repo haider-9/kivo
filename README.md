@@ -62,4 +62,4 @@ Verify that the exported MP4 plays and the camera reference is correctly oriente
 
 Run `./publish.sh --dry-run` to review the files and destination without changing the checkout or contacting GitHub. Run `./publish.sh` to commit and push the project to `haider-9/kivo` on `main`. Git uses your configured credentials. Later updates can use `./publish.sh "Describe the changes"`. A retry after a failed push reuses the existing commit.
 
-Kivo 0.2.1 keeps the Android application ID `dev.haider.setbook` and the original backup format for compatibility. Keep the original signing key private and use it for updates.
+Kivo uses the Android application ID `dev.haider.setbook` and can restore backups from earlier versions. Keep the original signing key private and use it for updates.

@@ -10,6 +10,7 @@ import kotlinx.coroutines.*
 
 class KivoApp : Application() {
     val coach by lazy { Coach(this) }
+    val runs by lazy { RunCoordinator(this, coach) }
 }
 
 // All entry points share one writer, including when the activity is not running.
