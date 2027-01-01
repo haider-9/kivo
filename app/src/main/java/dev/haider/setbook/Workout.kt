@@ -27,6 +27,7 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.*
 import java.time.LocalDate
 import java.util.Locale
@@ -98,7 +99,9 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
                 TextButton({dialog="demo"}) { Glyph(Icons.Rounded.PlayCircleOutline);Text("  Guide") }
             }
             if (m.name in exerciseMedia) {
-                ExerciseGuide(library.first { it.name == m.name }, compact = true) { dialog = "demo" }
+                ExerciseGuide(library.first { it.name == m.name }, compact = true, playing = dialog.isEmpty()) {
+                    dialog = "demo"
+                }
                 Gap(8)
             }
             val advice=remember(m,b.history,b.prefs) {b.suggestion(m)}
@@ -225,17 +228,42 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
     Footer {Primary("Done"){close()}}
 }
 
-@Composable fun Demo(e:Exercise,close:()->Unit,add:(()->Unit)?=null) {
-    AlertDialog(onDismissRequest=close,title={Title(e.name)},text={
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            Hint("${e.muscle} · ${e.equipment} · ${e.level}")
-            if(e.secondary.isNotEmpty()) Hint("Also works ${e.secondary}")
-            if (e.level != "Custom") {
-                Gap()
-                ExerciseGuide(e)
+@Composable
+fun Demo(e: Exercise, close: () -> Unit, add: (() -> Unit)? = null) {
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.padding(16.dp).widthIn(max = 460.dp).fillMaxWidth(),
+            shape = groupShape,
+            color = colors.surfaceContainer
+        ) {
+            Column(Modifier.padding(horizontal = 18.dp)) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    Gap(18)
+                    Title(e.name)
+                    Gap(4)
+                    Hint(listOf(e.muscle, e.equipment, e.level).filter { it.isNotBlank() }.joinToString(" · "))
+                    if (e.level != "Custom") {
+                        Gap()
+                        ExerciseGuide(e)
+                    }
+                    if (e.cue.isNotBlank()) {
+                        Gap()
+                        Text(e.cue)
+                    }
+                    if (e.secondary.isNotBlank()) {
+                        Gap(8)
+                        Hint("Also works ${e.secondary}")
+                    }
+                    Gap()
+                }
+                Line()
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = close) { Text("Close") }
+                    if (add != null) Soft("Add exercise", onClick = add)
+                }
             }
-            Gap()
-            Text(e.cue)
         }
-    },confirmButton={TextButton(close){Text("Close")}},dismissButton={if(add!=null)TextButton(add){Text("Add exercise")}})
+    }
 }

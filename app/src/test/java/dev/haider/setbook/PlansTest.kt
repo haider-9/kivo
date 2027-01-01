@@ -51,7 +51,11 @@ class PlansTest {
         exerciseMedia.values.forEach {
             val file = assets.resolve(it.illustration + ".gif")
             assertTrue(file.isFile)
-            assertEquals("GIF", file.inputStream().use { input -> String(input.readNBytes(3)) })
+            val header = file.inputStream().use { input -> input.readNBytes(10) }
+            assertEquals("GIF", String(header, 0, 3))
+            // The GIF logical screen size is stored as little-endian words at offsets 6 and 8.
+            fun size(offset: Int) = (header[offset].toInt() and 255) or ((header[offset + 1].toInt() and 255) shl 8)
+            assertEquals(file.name, illustrationRatio, size(6).toFloat() / size(8), 0.001f)
         }
     }
 

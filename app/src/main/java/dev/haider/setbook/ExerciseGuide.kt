@@ -11,11 +11,16 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -32,22 +37,29 @@ private val thumbnails = object : LruCache<String, Bitmap>(2 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
 }
 
+// All bundled guides have the same 320 × 220 canvas. Keep button shapes off the media.
+internal const val illustrationRatio = 320f / 220f
+private val illustrationPaper = Color(0xFFF3F3EB)
+
 @Composable
 fun ExerciseThumbnail(name: String, open: () -> Unit) {
     val id = exerciseMedia[name]?.illustration ?: return
     val context = LocalContext.current
-    val bitmap by produceState(thumbnails.get(id), id) {
-        value = thumbnails.get(id) ?: withContext(Dispatchers.IO) {
-            val src = ImageDecoder.createSource(context.assets, "motion/$id.gif")
-            ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
-                decoder.setTargetSampleSize(2)
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            }.also { thumbnails.put(id, it) }
+    key(id) {
+        val bitmap by produceState(thumbnails.get(id)) {
+            if (value == null) value = withContext(Dispatchers.IO) {
+                val src = ImageDecoder.createSource(context.assets, "motion/$id.gif")
+                ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
+                    decoder.setTargetSampleSize(2)
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                }.also { thumbnails.put(id, it) }
+            }
         }
-    }
-    Box(Modifier.padding(end = 10.dp).size(66.dp, 48.dp).clip(controlShape)
-        .background(colors.surfaceContainerHigh).clickable(onClick = open)) {
-        bitmap?.let { Image(it.asImageBitmap(), "Open $name guide", Modifier.fillMaxSize()) }
+        Box(Modifier.padding(end = 10.dp).height(48.dp).aspectRatio(illustrationRatio)
+            .clip(RoundedCornerShape(10.dp)).background(illustrationPaper)
+            .clickable(onClickLabel = "Open $name guide", onClick = open)) {
+            bitmap?.let { Image(it.asImageBitmap(), "$name illustration", Modifier.fillMaxSize()) }
+        }
     }
 }
 
@@ -141,22 +153,29 @@ private suspend fun loadGuide(context: Context, media: ExerciseMedia, choice: St
     }
 
 @Composable
-private fun GuideImage(drawable: Drawable, label: String, modifier: Modifier) {
-    AndroidView(factory = { ImageView(it).apply { scaleType = ImageView.ScaleType.FIT_CENTER } },
+private fun GuideImage(drawable: Drawable, label: String, playing: Boolean) {
+    AndroidView(
+        factory = { ImageView(it).apply { scaleType = ImageView.ScaleType.FIT_CENTER } },
+        modifier = Modifier.fillMaxSize().padding(5.dp),
+        onRelease = { it.setImageDrawable(null) },
         update = { view ->
             if (view.drawable !== drawable) view.setImageDrawable(drawable)
             view.contentDescription = label
-        }, modifier = modifier.clip(controlShape))
-    LifecycleResumeEffect(drawable) {
+        }
+    )
+    LifecycleResumeEffect(drawable, playing) {
         val animation = drawable as? AnimatedImageDrawable
-        animation?.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
-        animation?.start()
+        if (playing) {
+            animation?.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+            animation?.start()
+        }
         onPauseOrDispose { animation?.stop() }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ExerciseGuide(exercise: Exercise, compact: Boolean = false, open: () -> Unit = {}) {
+fun ExerciseGuide(exercise: Exercise, compact: Boolean = false, playing: Boolean = true, open: () -> Unit = {}) {
     val context = LocalContext.current
     val media = exerciseMedia[exercise.name] ?: exercise.onlineGif?.let { ExerciseMedia("", it, null) } ?: return
     val options = buildList {
@@ -165,7 +184,7 @@ fun ExerciseGuide(exercise: Exercise, compact: Boolean = false, open: () -> Unit
         if (media.photo != null) addAll(listOf("Start", "End"))
     }
     var choice by rememberSaveable(exercise.name, compact) {
-        mutableStateOf(if (compact) "Illustration" else options.firstOrNull { it != "Illustration" } ?: "Illustration")
+        mutableStateOf(if (compact && "Illustration" in options) "Illustration" else options.firstOrNull { it != "Illustration" } ?: "Illustration")
     }
     var retry by remember(exercise.name) { mutableIntStateOf(0) }
     var local by remember(exercise.name) { mutableStateOf<Drawable?>(null) }
@@ -185,21 +204,52 @@ fun ExerciseGuide(exercise: Exercise, compact: Boolean = false, open: () -> Unit
         }
     }
     val active = online ?: local
-    val frame = Modifier.fillMaxWidth().height(if (compact) 138.dp else 186.dp)
-    if (active != null) GuideImage(active, exercise.name, if (compact) frame.clickable(onClick = open) else frame)
-    else if (!failed) Box(frame)
+    // Reserve the same space for the preview, network result and retry state.
+    // A compact guide stays near its original height even on a wide device.
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val size = if (compact) Modifier.widthIn(max = 208.dp).fillMaxWidth().aspectRatio(illustrationRatio)
+            else Modifier.fillMaxWidth().aspectRatio(4f / 3f)
+        val paper = when {
+            active == null -> colors.surfaceContainerHigh
+            online == null -> illustrationPaper
+            choice == "GIF" -> Color.White
+            else -> colors.surfaceContainerHigh
+        }
+        Box(
+            size.clip(RoundedCornerShape(16.dp)).background(paper)
+                .then(if (compact) Modifier.clickable(onClickLabel = "Open exercise guide", onClick = open) else Modifier),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                active != null -> GuideImage(active, exercise.name, playing)
+                failed -> Hint("Guide unavailable")
+                else -> CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 3.dp)
+            }
+        }
+    }
     if (!compact) {
-        if (options.size > 1) Choices(options, choice) { choice = it }
+        if (options.size > 1) {
+            Gap(6)
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                options.forEach { option ->
+                    FilterChip(
+                        selected = choice == option,
+                        onClick = { choice = option },
+                        label = { Text(if (option == "Illustration") "Demo" else option) },
+                        shape = controlShape
+                    )
+                }
+            }
+        }
         when {
             failed -> {
-                Hint(if (local != null) "Showing the offline guide. Online media unavailable." else "Online media unavailable.")
+                if (local != null) Hint("Online media unavailable. Showing the offline demo.")
                 TextButton(onClick = { retry++ }) { Text("Retry") }
             }
-            choice != "Illustration" && online == null -> Hint("Loading $choice…")
-            online != null -> Hint(when {
-                choice == "GIF" -> "GIF · mohamedatef90 / exercise-library"
-                else -> "Photo · yuhonas / free-exercise-db"
-            })
+            choice == "Illustration" -> Hint("Offline demo")
+            online == null -> Hint("Loading $choice…")
+            choice == "GIF" -> Hint("GIF · mohamedatef90 / exercise-library")
+            else -> Hint("Photo · yuhonas / free-exercise-db")
         }
     }
 }
