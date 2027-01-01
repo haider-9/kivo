@@ -87,6 +87,26 @@ class Reminder:BroadcastReceiver() {
 @Composable fun Toggle(label:String,value:Boolean,onChange:(Boolean)->Unit) {
     Across {Text(label,Modifier.weight(1f),fontWeight=FontWeight.Medium);Switch(value,onChange)}
 }
+@Composable
+fun WorkoutCardToggle(vm: Coach, prefs: Prefs) {
+    val context = LocalContext.current
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.book?.prefs?.let { vm.prefs(it.copy(controls = true)) }
+        else vm.message = "Allow Kivo notifications to show the workout card."
+    }
+    Toggle("Lock screen & Wear OS", prefs.controls) { enable ->
+        when {
+            enable && prefs.locked -> vm.message = "App lock hides workout details. Turn it off in Settings first."
+            enable && Build.VERSION.SDK_INT >= 33 &&
+                context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED ->
+                permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            else -> vm.prefs(prefs.copy(controls = enable))
+        }
+    }
+    Hint(if (prefs.locked) "App lock hides workout details and disables external controls."
+        else "Show your next exercise and rest alerts on the lock screen and paired watch. Anyone with access can log sets.")
+}
+
 @Composable fun ColumnScope.Settings(vm:Coach,b:Book,close:()->Unit) {
     val c=LocalContext.current
     val activity=LocalActivity.current
@@ -138,10 +158,6 @@ class Reminder:BroadcastReceiver() {
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if(it)time() else vm.message="Allow notifications to enable reminders."
     }
-    val controlPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted->
-        if(granted) vm.prefs(vm.book!!.prefs.copy(controls=true))
-        else vm.message="Allow notifications to control workouts from your watch."
-    }
     Top("Settings",close)
     if(reset) NumberDialog("Default rest in seconds",p.rest.toString(),0.0,900.0,close={reset=false}) {
         vm.prefs(p.copy(rest=it.toInt()))
@@ -167,13 +183,7 @@ class Reminder:BroadcastReceiver() {
         Gap(20);Title("Training");Gap()
         Panel {
             Toggle("Suggest progression",p.suggest){vm.prefs(p.copy(suggest=it))}
-            Toggle("Lock screen & Wear OS",p.controls){enable->
-                if(enable && Build.VERSION.SDK_INT>=33 && c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
-                    controlPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                else vm.prefs(p.copy(controls=enable))
-            }
-            Hint(if(p.locked) "App lock hides widget details and disables external controls."
-                 else "Show workout details and actions in notifications on this phone and a paired watch. Anyone with access to those controls can log sets.")
+            WorkoutCardToggle(vm, p)
             Gap()
             Toggle("Use pounds",p.pounds, {vm.prefs(p.copy(pounds=it))})
             ItemRow("Rest for new routines",end=clock(p.rest.toLong())){reset=true}

@@ -22,7 +22,7 @@ Install this update over 0.1.0 to keep local data. Export an encrypted backup fi
 - **Journal → Photos → Compare → Timelapse** needs at least two dates for one angle. Choose the display time per photo and export a silent 720 × 960 H.264 MP4 through Android's file picker. Keep the screen open during encoding. The resulting file is outside the app lock and backup encryption. The encoder uses one photo at a time and requires a compatible system codec.
 - **Settings → Appearance** offers Cookie, Material, Editorial and ZZZ. Cookie remains the default. Cookie and Material have selectable accents. Editorial uses paper tones and serif titles. ZZZ uses angular shapes and higher contrast.
 - **Widgets** are available from the launcher's widget picker. Today opens the plan or active session. This week opens training history. With app lock on, both display a generic prompt.
-- **Settings → Lock screen & Wear OS** enables optional workout notifications with actions. Allow notifications and enable phone notification mirroring for Kivo on a paired watch. Log the displayed set, switch exercises, extend rest or skip it. Finish and save in the phone app. Kivo uses Wear OS notification bridging. It has no separate watch install, standalone tracking or sensor integration. Visibility and available actions depend on Android, watch and notification settings. Dismissing the notification hides controls until the next workout update. App lock disables external controls.
+- Turn on **Lock screen & Wear OS** in Settings or the three-dot menu during a gym workout. Allow notifications and lock-screen content for Kivo. The compact card shows your pending set, next exercise and elapsed or rest time. Expand it for targets, an exercise illustration when available, progress and controls. Tap to resume, then finish and save in Kivo. Wear OS uses the phone’s mirrored notifications. App lock hides the card and disables external logging.
 
 ## Privacy and recovery
 
@@ -32,7 +32,7 @@ Install this update over 0.1.0 to keep local data. Export an encrypted backup fi
 - **Restore from backup** replaces the local journal after authentication and file validation. The receiving device keeps its app lock, remote-control preference and notification schedule. Food entries and appearance settings travel with the backup. Back up existing data first.
 - Opting into workout controls exposes the active exercise and set details to anyone who can access your lock screen or mirrored notifications. Enable app lock to prevent external logging.
 - Every built-in exercise has a bundled movement illustration. Opening a guide can load a matching GIF from [Exercise Library](https://github.com/mohamedatef90/exercise-library) or start and end photos from [Free Exercise DB](https://github.com/yuhonas/free-exercise-db) over GitHub or jsDelivr. Online search downloads the Exercise Library index and matches the search term locally. The personal profile stays in the private journal and encrypted backups.
-- Reminders use an approximate Android alarm. The in-session rest countdown uses an absolute deadline and gives foreground haptic feedback. There is no always-running background timer service.
+- The gym card uses Android’s own timer. When rest ends while locked, the **Gym rest complete** notification channel can alert you. Android determines popup, sound and vibration behavior. Sleep or battery restrictions can delay the backup alarm. Skipping or extending rest cancels the previous deadline.
 
 ## Build
 

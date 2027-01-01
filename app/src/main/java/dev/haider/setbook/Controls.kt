@@ -3,7 +3,13 @@ package dev.haider.setbook
 import android.app.*
 import android.appwidget.AppWidgetManager
 import android.content.*
-import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.view.View
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import android.widget.RemoteViews
 import java.time.LocalDate
 import kotlinx.coroutines.*
@@ -25,6 +31,22 @@ private fun BroadcastReceiver.useJournal(context:Context,work:suspend (Coach,Boo
                 vm.book?.let { work(vm,it) }
             }
         } finally {pending.finish()}
+    }
+}
+
+private const val REST_DUE = "dev.haider.setbook.GYM_REST_DUE"
+
+class GymRestReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        when (intent.action) {
+            REST_DUE, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED -> useJournal(context) { vm, book ->
+                withContext(Dispatchers.IO) {
+                    // Ignore a late delivery if another session or a lock change superseded it.
+                    if (vm.book === book) Controls.refreshRest(context, book)
+                }
+            }
+        }
     }
 }
 
@@ -102,50 +124,133 @@ object Controls {
         runCatching { notifyWorkout(c,b) }
     }
 
-    // Wear OS mirrors dismissible phone notifications and their action intents.
-    // Ongoing and local-only notifications would never reach the paired watch.
-    private fun notifyWorkout(c:Context,b:Book) {
-        val nm=c.getSystemService(NotificationManager::class.java)
-        val w=b.active
-        if(w==null || !b.prefs.controls || b.prefs.locked || !nm.areNotificationsEnabled()) {
-            nm.cancel(NOTIFICATION)
+    private const val REST_CHANNEL = "gym_rest_ready"
+    private const val WAITING = "waiting"
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+    private var wake: Runnable? = null
+
+    // SystemUI runs the visible clocks. One callback changes the card when rest ends.
+    // The alarm is a fallback for process death or sleep, without exact-alarm access.
+    private fun schedule(c: Context, key: String?, until: Long = 0) {
+        val prefs = c.getSharedPreferences("gym_card", Context.MODE_PRIVATE)
+        wake?.let { main.removeCallbacks(it) }
+        wake = null
+        if (key == null && !prefs.contains(WAITING)) return
+        val alarm = c.getSystemService(AlarmManager::class.java)
+        val tick = PendingIntent.getBroadcast(c, NOTIFICATION,
+            Intent(c, GymRestReceiver::class.java).setAction(REST_DUE), PendingIntent.FLAG_IMMUTABLE)
+        prefs.edit { putString(WAITING, key) }
+        if (key == null) {
+            alarm.cancel(tick)
             return
         }
-        nm.createNotificationChannel(NotificationChannel(CHANNEL,"Workout controls",NotificationManager.IMPORTANCE_DEFAULT).apply {
-            setSound(null,null)
+        wake = Runnable { runCatching { tick.send() } }.also {
+            main.postDelayed(it, (until - System.currentTimeMillis()).coerceAtLeast(1))
+        }
+        runCatching { alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, until, tick) }
+    }
+
+    @Synchronized
+    fun refreshRest(c: Context, b: Book) {
+        if (c.getSharedPreferences("gym_card", Context.MODE_PRIVATE).contains(WAITING)) {
+            runCatching { notifyWorkout(c, b) }
+        }
+    }
+
+    private fun cardView(c: Context, w: Workout, card: WorkoutCard, now: Long, expanded: Boolean): RemoteViews {
+        val base = SystemClock.elapsedRealtime() + (if (card.resting) w.until else w.started) - now
+        return RemoteViews(c.packageName, R.layout.gym_card).apply {
+            setTextViewText(R.id.gym_title, card.title)
+            setTextViewText(R.id.gym_detail, if (expanded) card.details else card.brief)
+            setTextViewText(R.id.gym_clock_label, if (card.resting) "REST" else "ELAPSED")
+            setChronometerCountDown(R.id.gym_clock, card.resting)
+            setChronometer(R.id.gym_clock, base, null, true)
+            setViewVisibility(R.id.gym_extra, if (expanded) View.VISIBLE else View.GONE)
+            if (expanded) {
+                setProgressBar(R.id.gym_progress, w.total, w.count, false)
+                val next = card.following
+                setViewVisibility(R.id.gym_preview, if (next == null) View.GONE else View.VISIBLE)
+                if (next != null) {
+                    setTextViewText(R.id.gym_next_label, if (card.firstAfterSwitch) "THEN" else "UP NEXT")
+                    setTextViewText(R.id.gym_next_name, next.name)
+                    setTextViewText(R.id.gym_next_target, "${next.label} · ${next.target}")
+                    val thumbnail = exerciseMedia[next.name]?.let {
+                        runCatching { loadThumbnail(c, it.illustration) }.getOrNull()
+                    }
+                    setViewVisibility(R.id.gym_thumbnail, if (thumbnail == null) View.GONE else View.VISIBLE)
+                    setImageViewBitmap(R.id.gym_thumbnail, thumbnail)
+                }
+            }
+        }
+    }
+
+    // Keep the notification dismissible and bridgeable so its actions still reach Wear OS.
+    @Synchronized
+    private fun notifyWorkout(c: Context, b: Book) {
+        val nm = c.getSystemService(NotificationManager::class.java)
+        val now = System.currentTimeMillis()
+        val w = b.active
+        val card = b.workoutCard(now)
+        if (w == null || card == null || !nm.areNotificationsEnabled() ||
+            nm.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) {
+            nm.cancel(NOTIFICATION)
+            schedule(c, null)
+            return
+        }
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Workout controls", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            setSound(null, null)
             enableVibration(false)
         })
-        val next=w.openMove()?.let { w.moves[it] }
-        val row=next?.lifts?.indexOfFirst { !it.done } ?: -1
-        val lift=next?.lifts?.getOrNull(row)
-        val rest=if(w.until>System.currentTimeMillis()) {
-            val at=java.time.Instant.ofEpochMilli(w.until).atZone(java.time.ZoneId.systemDefault())
-            " · Rest until "+at.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))
-        } else ""
-        val caption=if(lift!=null) "Set ${row+1} · ${b.prefs.display(lift.kg)} ${b.prefs.unit} × ${lift.reps}$rest" else "Open Kivo to finish and save"
-        val builder=Notification.Builder(c,CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(next?.name ?: "All sets logged")
-            .setContentText(caption)
-            .setStyle(Notification.BigTextStyle().bigText(caption))
-            .setSubText("${w.count}/${w.total} sets")
+        nm.createNotificationChannel(NotificationChannel(REST_CHANNEL, "Gym rest complete", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Alert when your next set is ready while the phone is locked"
+            enableVibration(true)
+        })
+        val waiting = c.getSharedPreferences("gym_card", Context.MODE_PRIVATE).getString(WAITING, null)
+        val alert = w.restJustEnded(waiting, now) &&
+            (c.getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
+                !c.getSystemService(PowerManager::class.java).isInteractive) &&
+            nm.getNotificationChannel(REST_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+        schedule(c, if (card.resting) w.restKey() else null, w.until)
+
+        val progress = "${w.count}/${w.total} sets"
+        val state = when {
+            card.resting -> "Rest · $progress"
+            alert -> "Rest complete · $progress"
+            else -> progress
+        }
+        val caption = buildString {
+            append(card.details)
+            card.following?.let { append(" · Next: ${it.name}") }
+            if (card.resting) append(" · Rest until " + android.text.format.DateFormat.getTimeFormat(c).format(java.util.Date(w.until)))
+        }
+        val builder = Notification.Builder(c, if (alert) REST_CHANNEL else CHANNEL)
+            .setSmallIcon(R.drawable.ic_gym)
+            .setContentTitle(card.title).setContentText(caption).setSubText(state)
+            .setStyle(Notification.DecoratedCustomViewStyle())
+            .setCustomContentView(cardView(c, w, card, now, false))
+            .setCustomHeadsUpContentView(cardView(c, w, card, now, false))
+            .setCustomBigContentView(cardView(c, w, card, now, true))
+            .setCategory(Notification.CATEGORY_PROGRESS)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setOnlyAlertOnce(true).setShowWhen(false)
+            .setOnlyAlertOnce(!alert).setShowWhen(false)
             .setLocalOnly(false).setOngoing(false)
-            .setContentIntent(open(c,"lift"))
-        fun add(key:String,title:String) {
-            val i=Intent(c,WorkoutAction::class.java).setAction(key)
-                .setData(Uri.parse("setbook://session/${w.token()}")).putExtra("token",w.token())
-            val pending=PendingIntent.getBroadcast(c,0,i,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            builder.addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?,title,pending).build())
+            .setContentIntent(open(c, "lift"))
+        // Bound the countdown if Android delays delivery of the backup alarm.
+        if (card.resting) builder.setTimeoutAfter(w.until - now + 1000)
+        fun add(key: String, title: String) {
+            val token = w.token()
+            val i = Intent(c, WorkoutAction::class.java).setAction(key)
+                .setData("setbook://session/$token".toUri()).putExtra("token", token)
+            val pending = PendingIntent.getBroadcast(c, 0, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            builder.addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, title, pending).build())
         }
-        if(lift!=null) {
-            add("log","Log set ${row+1}")
-            if(rest.isNotEmpty()) {
-                add("extend","+15 sec")
-                add("skip","End rest")
-            } else if(w.moves.count { m -> m.lifts.any { !it.done } }>1) add("next","Next exercise")
+        card.current?.let {
+            add("log", "Log set ${it.row + 1}")
+            if (card.resting) {
+                add("extend", "+15 sec")
+                add("skip", "End rest")
+            } else if (card.following != null) add("next", "Next exercise")
         }
-        nm.notify(NOTIFICATION,builder.build())
+        nm.notify(NOTIFICATION, builder.build())
     }
 }

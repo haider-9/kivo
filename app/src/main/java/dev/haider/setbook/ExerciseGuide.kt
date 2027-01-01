@@ -37,6 +37,15 @@ private val thumbnails = object : LruCache<String, Bitmap>(2 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
 }
 
+// Call from IO. The notification and gym lists share the same small first frame.
+internal fun loadThumbnail(context: Context, id: String): Bitmap =
+    thumbnails.get(id) ?: ImageDecoder.decodeBitmap(
+        ImageDecoder.createSource(context.assets, "motion/$id.gif")
+    ) { decoder, _, _ ->
+        decoder.setTargetSampleSize(2)
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+    }.also { thumbnails.put(id, it) }
+
 // All bundled guides have the same 320 × 220 canvas. Keep button shapes off the media.
 internal const val illustrationRatio = 320f / 220f
 private val illustrationPaper = Color(0xFFF3F3EB)
@@ -47,13 +56,7 @@ fun ExerciseThumbnail(name: String, open: () -> Unit) {
     val context = LocalContext.current
     key(id) {
         val bitmap by produceState(thumbnails.get(id)) {
-            if (value == null) value = withContext(Dispatchers.IO) {
-                val src = ImageDecoder.createSource(context.assets, "motion/$id.gif")
-                ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
-                    decoder.setTargetSampleSize(2)
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                }.also { thumbnails.put(id, it) }
-            }
+            if (value == null) value = withContext(Dispatchers.IO) { loadThumbnail(context, id) }
         }
         Box(Modifier.padding(end = 10.dp).height(48.dp).aspectRatio(illustrationRatio)
             .clip(RoundedCornerShape(10.dp)).background(illustrationPaper)

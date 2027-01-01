@@ -1,0 +1,66 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical">
+    <!-- The collapsed notification has as little as 48dp of content height. -->
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="48dp"
+        android:gravity="center_vertical" android:baselineAligned="false" android:orientation="horizontal">
+        <LinearLayout
+            android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:layout_marginEnd="8dp" android:gravity="center_vertical" android:orientation="vertical">
+            <TextView
+                android:id="@+id/gym_title" android:layout_width="match_parent" android:layout_height="24dp"
+                android:gravity="bottom" android:ellipsize="end" android:maxLines="1"
+                android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
+                android:includeFontPadding="false" android:textSize="16sp" android:textStyle="bold"/>
+            <TextView
+                android:id="@+id/gym_detail" android:layout_width="match_parent" android:layout_height="24dp"
+                android:gravity="center_vertical" android:ellipsize="end" android:maxLines="1"
+                android:textAppearance="@android:style/TextAppearance.Material.Notification"
+                android:includeFontPadding="false" android:textSize="13sp"/>
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="wrap_content" android:layout_height="44dp" android:minWidth="76dp"
+            android:background="@drawable/gym_timer" android:orientation="vertical"
+            android:gravity="center" android:paddingHorizontal="10dp">
+            <TextView
+                android:id="@+id/gym_clock_label" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:textColor="#584467" android:textStyle="bold" android:textSize="11sp"
+                android:includeFontPadding="false" android:letterSpacing="0.08"/>
+            <Chronometer
+                android:id="@+id/gym_clock" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium" android:fontFeatureSettings="tnum"
+                android:includeFontPadding="false" android:textColor="#291731" android:textSize="16sp"/>
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/gym_extra" android:orientation="vertical" android:visibility="gone"
+        android:layout_width="match_parent" android:layout_height="wrap_content">
+        <ProgressBar
+            android:id="@+id/gym_progress" style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent" android:layout_height="8dp" android:layout_marginVertical="6dp"
+            android:progressTint="#AC74CF" android:progressBackgroundTint="#448C7699"/>
+        <LinearLayout
+            android:id="@+id/gym_preview" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:background="@drawable/gym_next" android:gravity="center_vertical" android:baselineAligned="false"
+            android:paddingStart="14dp" android:paddingEnd="10dp" android:paddingVertical="10dp"
+            android:orientation="horizontal">
+            <LinearLayout
+                android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:orientation="vertical">
+                <TextView
+                    android:id="@+id/gym_next_label" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:textSize="11sp" android:textStyle="bold" android:textColor="#E1B8FA" android:letterSpacing="0.07"/>
+                <TextView
+                    android:id="@+id/gym_next_name" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:ellipsize="end" android:maxLines="2" android:textSize="16sp" android:textStyle="bold" android:textColor="#FFFAFF"/>
+                <TextView
+                    android:id="@+id/gym_next_target" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:ellipsize="end" android:maxLines="1" android:textSize="13sp" android:textColor="#EBDEF1"/>
+            </LinearLayout>
+            <ImageView
+                android:id="@+id/gym_thumbnail" android:layout_width="80dp" android:layout_height="55dp"
+                android:layout_marginStart="8dp" android:scaleType="fitCenter" android:importantForAccessibility="no"/>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

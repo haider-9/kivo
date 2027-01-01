@@ -57,8 +57,7 @@ fun Book.remoteAction(token: String, action: String, now: Long): Book {
         "skip" -> w.copy(until = 0)
         "next" -> {
             val showing = w.openMove() ?: return this
-            val candidate = w.copy(index = (showing + 1) % w.moves.size)
-            candidate.copy(index = candidate.openMove() ?: return this)
+            w.copy(index = w.followingMove(showing) ?: return this)
         }
         else -> return this
     }

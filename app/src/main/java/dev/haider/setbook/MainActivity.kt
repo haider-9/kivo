@@ -126,7 +126,14 @@ class MainActivity:ComponentActivity() {
         if (vm.route.isNotBlank()) fromWeek = false
         when(vm.route) {
             "history" -> { screen=""; tab=2; historyRoute=true }
-            "lift" -> { screen=if(b.active!=null)"lift" else ""; tab=0 }
+            "lift" -> {
+                val workout = b.active
+                if (workout != null) {
+                    workout.openMove()?.takeIf { it != workout.index }?.let { vm.save(workout.copy(index = it)) }
+                }
+                screen = if (workout != null) "lift" else ""
+                tab = 0
+            }
             "today" -> { screen=""; tab=0 }
             "run" -> { runId=vm.routeId;screen="run-player";tab=1 }
             "running-schedule" -> { screen="running-schedule";tab=1 }

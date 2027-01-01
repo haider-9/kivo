@@ -73,6 +73,9 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
         "discard"->Confirm("Discard workout?","All sets in this session will be removed.","Discard",hide) {vm.change(b.copy(active=null));close()}
         "options"->AlertDialog(onDismissRequest=hide,title={Title("Workout")},text={
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                WorkoutCardToggle(vm, b.prefs)
+                Gap()
+                Line()
                 w.moves.forEachIndexed { i,mv->ItemRow(mv.name,end="${mv.lifts.count {it.done}} / ${mv.lifts.size}") {
                     vm.save(w.copy(index=i));hide()
                 }}
@@ -154,7 +157,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
         }
     }
     Footer {
-        val nextExercise=(1..w.moves.size).map { (it+w.index)%w.moves.size }.firstOrNull { w.moves[it].lifts.any {l->!l.done} }
+        val nextExercise = w.followingMove(w.index)
         when {
             next>=0 -> Primary("Done · Set ${next+1}", Icons.Rounded.Check){mark(next)}
             nextExercise!=null -> Primary("Next exercise"){vm.save(w.copy(index=nextExercise))}
